@@ -1158,6 +1158,21 @@ async function uploadAPK(file) {
   }
 }
 
+// Lifecycle stream for graceful backend shutdown
+let lifecycleSource = null;
+function connectLifecycleStream() {
+  if (lifecycleSource) {
+    try { lifecycleSource.close(); } catch (_) {}
+  }
+  lifecycleSource = new EventSource('/api/events');
+}
+connectLifecycleStream();
+window.addEventListener('pagehide', () => {
+  if (lifecycleSource) {
+    try { lifecycleSource.close(); } catch (_) {}
+  }
+});
+
 // Initial load & live polling
 refreshState();
 pollTimer = setInterval(() => {

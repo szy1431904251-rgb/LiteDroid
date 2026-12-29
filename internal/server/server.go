@@ -59,15 +59,17 @@ type AppServer struct {
 	installer *installer.Manager
 	runner    *emulator.Runner
 	logs      *LogBuffer
+	lifecycle *Lifecycle
 	onClose   func()
 }
 
 func New(cfgMgr *config.Manager, onClose func()) *AppServer {
 	logs := NewLogBuffer(400)
 	s := &AppServer{
-		cfgMgr:  cfgMgr,
-		logs:    logs,
-		onClose: onClose,
+		cfgMgr:    cfgMgr,
+		logs:      logs,
+		lifecycle: NewLifecycle(90*time.Second, 8*time.Second, onClose),
+		onClose:   onClose,
 	}
 	logFn := func(line string) {
 		logs.Add(line)
@@ -78,6 +80,14 @@ func New(cfgMgr *config.Manager, onClose func()) *AppServer {
 	return s
 }
 
+func (s *AppServer) MarkBrowserExited() {
+	s.lifecycle.MarkBrowserExited()
+}
+
+func (s *AppServer) Stop() {
+	s.lifecycle.Stop()
+}
+
 func (s *AppServer) Runner() *emulator.Runner {
 	return s.runner
 }
@@ -85,6 +95,7 @@ func (s *AppServer) Runner() *emulator.Runner {
 func (s *AppServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/state", s.handleState)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/proxy/test", s.handleProxyTest)
@@ -100,7 +111,49 @@ func (s *AppServer) Handler() http.Handler {
 
 	sub, _ := fs.Sub(uiFS, "ui")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/shutdown" && r.URL.Path != "/api/events" {
+			s.lifecycle.TouchActivity()
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *AppServer) handleEvents(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	flusher, ok := w.(http.Flusher)
+
+	s.lifecycle.StreamOpened()
+	defer s.lifecycle.StreamClosed()
+
+	if _, err := io.WriteString(w, ": connected\n\n"); err != nil {
+		return
+	}
+	if ok {
+		flusher.Flush()
+	}
+
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.lifecycle.ShutdownCh():
+			return
+		case <-ticker.C:
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+				return
+			}
+			if ok {
+				flusher.Flush()
+			}
+		}
+	}
 }
 
 func (s *AppServer) handleState(w http.ResponseWriter, r *http.Request) {

@@ -13,6 +13,9 @@ import (
 // OpenAppWindow launches a chromeless native-looking app window using Windows built-in
 // Microsoft Edge (or Chrome fallback) in --app mode, returning the child process if tracked.
 func OpenAppWindow(url, profileDir string) (*exec.Cmd, error) {
+	if absDir, err := filepath.Abs(profileDir); err == nil {
+		profileDir = filepath.Clean(absDir)
+	}
 	_ = os.MkdirAll(profileDir, 0o755)
 
 	candidates := []string{
@@ -31,13 +34,18 @@ func OpenAppWindow(url, profileDir string) (*exec.Cmd, error) {
 			cmd := exec.Command(
 				exe,
 				"--app="+url,
+				"--new-window",
 				"--window-size=1020,740",
 				"--user-data-dir="+profileDir,
 				"--no-first-run",
 				"--no-default-browser-check",
 				"--disable-extensions",
+				"--no-proxy-server",
+				"--disable-background-mode",
+				"--disable-background-timer-throttling",
+				"--disable-renderer-backgrounding",
+				"--disable-features=msEdgeStartupBoost,msEdgeSleepingTabs",
 			)
-			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 			if err := cmd.Start(); err == nil {
 				return cmd, nil
 			}

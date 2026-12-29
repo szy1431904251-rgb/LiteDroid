@@ -56,8 +56,10 @@ func main() {
 	if winCmd != nil {
 		go func() {
 			_ = winCmd.Wait()
-			triggerExit()
+			app.MarkBrowserExited()
 		}()
+	} else {
+		app.MarkBrowserExited()
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -68,6 +70,7 @@ func main() {
 	case <-sigCh:
 	}
 
+	app.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(ctx)
