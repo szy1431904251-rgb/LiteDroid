@@ -28,7 +28,8 @@ public sealed class OneClickInstaller
     private const string FallbackCmdToolsUrl =
         "https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip";
 
-    private static readonly Regex CmdToolsRegex = new(@"commandlinetools-win-[0-9]+_latest\.zip", RegexOptions.Compiled);
+    private const long MinCmdToolsRevision = 11076708;
+    private static readonly Regex CmdToolsRegex = new(@"commandlinetools-win-([0-9]+)_latest\.zip", RegexOptions.Compiled);
     private static readonly Regex PercentRegex = new(@"(\d{1,3})%", RegexOptions.Compiled);
 
     private readonly ConfigManager _cfgMgr;
@@ -170,11 +171,19 @@ public sealed class OneClickInstaller
             TryDeleteDir(targetLatest);
             Directory.CreateDirectory(Path.GetDirectoryName(targetLatest)!);
 
-            var srcDir = Path.Combine(extractTmp, "cmdline-tools");
-            if (!Directory.Exists(srcDir)) srcDir = extractTmp;
+            var srcDir = FindCmdToolsRoot(extractTmp);
+            if (srcDir is null)
+            {
+                TryDeleteDir(extractTmp);
+                throw new InvalidOperationException("解压 Google 工具链后未找到 bin\\sdkmanager.bat，请重试");
+            }
 
             Directory.Move(srcDir, targetLatest);
             TryDeleteDir(extractTmp);
+            if (!File.Exists(p.SdkManagerPath))
+            {
+                throw new InvalidOperationException($"Google 工具链安装目录异常，未找到：{p.SdkManagerPath}");
+            }
             _log("[2/5] Google 工具链安装完成");
         }
         else
@@ -421,7 +430,7 @@ public sealed class OneClickInstaller
         }
 
         var client = new HttpClient(handler) { Timeout = timeout };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.0.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.0.2");
         return client;
     }
 
@@ -432,9 +441,19 @@ public sealed class OneClickInstaller
             using var client = CreateHttpClient(effProxy, TimeSpan.FromSeconds(20));
             var xml = await client.GetStringAsync(GoogleRepoXmlUrl, ct);
             var matches = CmdToolsRegex.Matches(xml);
-            if (matches.Count > 0)
+            long bestRev = -1;
+            string? bestFile = null;
+            foreach (Match m in matches)
             {
-                return "https://dl.google.com/android/repository/" + matches[^1].Value;
+                if (m.Groups.Count >= 2 && long.TryParse(m.Groups[1].Value, out var rev) && rev > bestRev)
+                {
+                    bestRev = rev;
+                    bestFile = m.Value;
+                }
+            }
+            if (bestFile is not null && bestRev >= MinCmdToolsRevision)
+            {
+                return "https://dl.google.com/android/repository/" + bestFile;
             }
         }
         catch (OperationCanceledException)
@@ -592,6 +611,33 @@ public sealed class OneClickInstaller
         }
     }
 
+    private static string? FindCmdToolsRoot(string extractTmp)
+    {
+        static bool HasSdkManager(string dir) =>
+            File.Exists(Path.Combine(dir, "bin", "sdkmanager.bat"));
+
+        string[] candidates =
+        [
+            Path.Combine(extractTmp, "cmdline-tools"),
+            Path.Combine(extractTmp, "tools"),
+            extractTmp,
+        ];
+        foreach (var c in candidates)
+        {
+            if (HasSdkManager(c)) return c;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(extractTmp, "sdkmanager.bat", SearchOption.AllDirectories))
+        {
+            var binDir = Path.GetDirectoryName(file);
+            if (binDir is not null && string.Equals(Path.GetFileName(binDir), "bin", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.GetDirectoryName(binDir);
+            }
+        }
+        return null;
+    }
+
     private static string BuildSdkArgs(string sdkDir, string proxyArgs, string tailArgs)
     {
         var sdkArg = $"\"--sdk_root={sdkDir}\"";
@@ -625,6 +671,11 @@ public sealed class OneClickInstaller
         Action<string>? onLine,
         CancellationToken ct)
     {
+        if (!File.Exists(batPath))
+        {
+            throw new FileNotFoundException($"找不到命令行工具：{batPath}");
+        }
+
         var psi = new ProcessStartInfo
         {
             FileName = "cmd.exe",
@@ -634,8 +685,6 @@ public sealed class OneClickInstaller
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
         };
         p.ApplyEnvironment(psi.Environment);
 
