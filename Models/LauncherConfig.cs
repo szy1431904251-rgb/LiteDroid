@@ -309,6 +309,7 @@ public sealed class ConfigManager
             }
         }
 
+        _config.ProxyMode = "system";
         Save(_config);
     }
 

@@ -12,10 +12,13 @@ namespace LiteDroid;
 
 public partial class ToolbarWindow : Window
 {
+    private const int MaxConsecutiveFollowFailures = 5;
+
     private readonly EmulatorRunner _runner;
     private readonly Action<string> _toast;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private bool _detached;
+    private int _followFailures;
     private nint _target;
 
     internal ToolbarWindow(EmulatorRunner runner, Action<string> toast)
@@ -28,6 +31,7 @@ public partial class ToolbarWindow : Window
 
     internal void Start()
     {
+        _followFailures = 0;
         _timer.Start();
         Follow();
     }
@@ -38,14 +42,24 @@ public partial class ToolbarWindow : Window
         {
             _target = _runner.FindWindow();
             var handle = new WindowInteropHelper(this).EnsureHandle();
-            var visible = WindowTracker.Track(_target, handle, _detached);
-            if (visible && !IsVisible) Show();
+            var visible = WindowTracker.Track(_target, handle, _detached, Topmost);
+            if (visible && !IsVisible)
+            {
+                Show();
+                // Re-sync after Show so the HWND has its real rendered size and won't flash at (0,0).
+                WindowTracker.Track(_target, handle, _detached, Topmost);
+            }
             if (!visible && IsVisible) Hide();
+            _followFailures = 0;
         }
         catch (Exception ex)
         {
-            _timer.Stop();
-            _toast("工具栏定位失败：" + ex.Message);
+            _followFailures++;
+            if (_followFailures >= MaxConsecutiveFollowFailures)
+            {
+                _timer.Stop();
+                _toast("工具栏定位失败：" + ex.Message);
+            }
         }
     }
 
@@ -86,8 +100,10 @@ public partial class ToolbarWindow : Window
             switch (action)
             {
                 case "fold":
-                    Tools.Visibility = Tools.IsVisible ? Visibility.Collapsed : Visibility.Visible;
-                    button.Content = Tools.IsVisible ? "\uE70E" : "\uE70D";
+                    var expand = Tools.Visibility != Visibility.Visible;
+                    Tools.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+                    button.Content = expand ? "\uE70E" : "\uE70D";
+                    Follow();
                     break;
                 case "pin":
                     if (!_runner.Pin(_target, !Topmost)) throw new IOException("无法切换置顶");

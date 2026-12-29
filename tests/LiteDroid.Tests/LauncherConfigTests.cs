@@ -142,4 +142,18 @@ public sealed class LauncherConfigTests
         }
         finally { root.Delete(true); }
     }
+
+    [Fact]
+    public void FreshConfig_DefaultsToSystemProxyMode()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var manager = new ConfigManager(root.FullName);
+            var cfg = manager.Get();
+            Assert.Equal("system", cfg.ProxyMode);
+            Assert.True(cfg.ProxyEnabled);
+        }
+        finally { root.Delete(true); }
+    }
 }

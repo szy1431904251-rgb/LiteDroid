@@ -504,28 +504,61 @@ public sealed class EmulatorRunner
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-            await RunAdbSilentAsync(p, serial, cts.Token, "wait-for-device");
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
 
-            while (!owner.HasExited)
+            while (!owner.HasExited && !cts.IsCancellationRequested)
             {
-                if (cts.IsCancellationRequested) return;
-                var prop = (await RunAdbSilentAsync(p, serial, cts.Token, "shell", "getprop", "sys.boot_completed")).Trim();
-                if (prop == "1") break;
+                try
+                {
+                    await RunAdbSilentAsync(p, serial, cts.Token, "wait-for-device");
+                    break;
+                }
+                catch (Exception) when (!cts.IsCancellationRequested)
+                {
+                    await Task.Delay(1500, cts.Token);
+                }
+            }
+
+            while (!owner.HasExited && !cts.IsCancellationRequested)
+            {
+                try
+                {
+                    var prop = (await RunAdbSilentAsync(p, serial, cts.Token, "shell", "getprop", "sys.boot_completed")).Trim();
+                    if (prop == "1") break;
+                }
+                catch (Exception) when (!cts.IsCancellationRequested)
+                {
+                    // Transient device offline / adbd restart during early boot.
+                }
                 await Task.Delay(2000, cts.Token);
             }
 
-            if (owner.HasExited) return;
-            try { await ApplyProxyLiveAsync(); }
-            catch (Exception ex) { _log("[代理] 同步失败 " + ex.Message); }
-            var fpsStr = $"{maxFps}.0";
-            await RunAdbSilentAsync(p, serial, cts.Token, "shell", "settings", "put", "system", "peak_refresh_rate", fpsStr);
-            await RunAdbSilentAsync(p, serial, cts.Token, "shell", "settings", "put", "system", "min_refresh_rate", fpsStr);
-            _log($"[画面] 已同步 {serial} 帧率上限至 {maxFps} FPS");
+            if (owner.HasExited || cts.IsCancellationRequested) return;
+
+            try
+            {
+                await ApplyProxyLiveAsync();
+            }
+            catch (Exception ex)
+            {
+                _log("[代理] 同步失败 " + ex.Message);
+            }
+
+            try
+            {
+                var fpsStr = $"{maxFps}.0";
+                await RunAdbSilentAsync(p, serial, cts.Token, "shell", "settings", "put", "system", "peak_refresh_rate", fpsStr);
+                await RunAdbSilentAsync(p, serial, cts.Token, "shell", "settings", "put", "system", "min_refresh_rate", fpsStr);
+                _log($"[画面] 已同步 {serial} 帧率上限至 {maxFps} FPS");
+            }
+            catch (Exception ex) when (!cts.IsCancellationRequested)
+            {
+                _log("[画面] 同步帧率失败 " + ex.Message);
+            }
         }
         catch
         {
-            // Best-effort refresh rate sync; hw.lcd.vsync is already set in config.ini.
+            // Best-effort post-boot sync; hw.lcd.vsync is already set in config.ini.
         }
     }
 
@@ -582,8 +615,18 @@ public sealed class EmulatorRunner
         var path = folder + Path.GetFileName(file);
         await CommandAsync(serial, "push", file, path);
         if (folder == "/sdcard/Pictures/")
-            await CommandAsync(serial, "shell", "am", "broadcast", "-a",
-                "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + folder + Uri.EscapeDataString(Path.GetFileName(file)));
+        {
+            try
+            {
+                await CommandAsync(serial, "shell", "am", "broadcast", "-a",
+                    "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + folder + Uri.EscapeDataString(Path.GetFileName(file)));
+            }
+            catch (Exception ex)
+            {
+                // Push already succeeded; media scan broadcast may be restricted on newer Android versions.
+                _log("[文件] 已推送，但通知相册刷新失败（可稍后在图库查看）: " + ex.Message);
+            }
+        }
         return "已发送到 " + path;
     }
 
