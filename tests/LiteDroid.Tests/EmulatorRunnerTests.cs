@@ -137,4 +137,34 @@ public sealed class EmulatorRunnerTests
             EmulatorRunner.BuildAdbArgs("emulator-5558", "shell", "input", "text", argument));
         Assert.Throws<ArgumentException>(() => EmulatorRunner.InputArgument("换行\n"));
     }
+
+    [Fact]
+    public void BuildLaunchArgs_DisablesVulkanByDefaultAndRespectsToggle()
+    {
+        var proxy = new EffectiveProxy(false, "", 0, "", "off");
+        var defaultCfg = new LauncherConfig();
+        Assert.True(defaultCfg.DisableVulkan);
+
+        var args = EmulatorRunner.BuildLaunchArgs(defaultCfg, 5554, proxy, coldBoot: true, wipeData: false);
+        var idx = args.ToList().IndexOf("-feature");
+        Assert.True(idx >= 0);
+        Assert.Equal("-Vulkan", args[idx + 1]);
+        Assert.Contains("-no-snapshot-load", args);
+
+        defaultCfg.DisableVulkan = false;
+        var vulkanOnArgs = EmulatorRunner.BuildLaunchArgs(defaultCfg, 5554, proxy, coldBoot: false, wipeData: false);
+        Assert.DoesNotContain("-Vulkan", vulkanOnArgs);
+    }
+
+    [Theory]
+    [InlineData("--------- beginning of crash\nF/libc: Fatal signal 11 in libvulkan_enc.so", "Vulkan")]
+    [InlineData("java.lang.UnsatisfiedLinkError: dlopen failed: libfoo.so is 32-bit instead of 64-bit", "ARM")]
+    [InlineData("java.lang.OutOfMemoryError: Failed to allocate", "内存不足")]
+    [InlineData("F/libc: Fatal signal 6 (SIGABRT), code -1", "原生层崩溃")]
+    [InlineData("--------- beginning of crash\n", "暂未在 crash 缓冲区发现崩溃记录")]
+    public void DiagnoseCrashLog_ClassifiesCommonCrashPatterns(string sample, string expectedFragment)
+    {
+        var summary = EmulatorRunner.DiagnoseCrashLog(sample);
+        Assert.Contains(expectedFragment, summary);
+    }
 }

@@ -47,6 +47,8 @@ public sealed class AvdConfiguratorTests
             Assert.Equal("240", lines["hw.lcd.density"]);
             Assert.Equal("120", lines["hw.lcd.vsync"]);
             Assert.Equal("true", lines["PlayStore.enabled"]);
+            Assert.Equal("yes", lines["hw.accelerometer"]);
+            Assert.Equal("yes", lines["hw.sensors.orientation"]);
         }
         finally
         {

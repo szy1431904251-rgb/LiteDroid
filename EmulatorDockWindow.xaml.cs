@@ -422,6 +422,11 @@ public partial class EmulatorDockWindow : Window
                     break;
                 default:
                     await _runner.ShortcutAsync(action, action == "paste" ? Clipboard.GetText() : "");
+                    if (action == "rotate")
+                    {
+                        await Task.Delay(250);
+                        SyncPosition(forceZOrder: true);
+                    }
                     break;
             }
         }

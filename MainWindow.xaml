@@ -413,17 +413,23 @@
                         </Border>
 
                         <Border Style="{StaticResource CardBorderStyle}">
-                            <DockPanel>
-                                <ComboBox x:Name="GpuModeCombo" DockPanel.Dock="Right" Width="210" VerticalAlignment="Center" SelectionChanged="ComboSettingChanged">
-                                    <ComboBoxItem Tag="host" Content="硬件加速（推荐）" />
-                                    <ComboBoxItem Tag="angle_indirect" Content="兼容模式（ANGLE 防花屏）" />
-                                    <ComboBoxItem Tag="swiftshader_indirect" Content="软件渲染（兜底）" />
-                                </ComboBox>
-                                <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                    <TextBlock Text="显卡渲染模式" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock Text="若个别应用出现花屏或闪退，请改为「兼容模式（ANGLE）」" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource AppTextSecondaryBrush}" />
-                                </StackPanel>
-                            </DockPanel>
+                            <StackPanel>
+                                <DockPanel>
+                                    <ComboBox x:Name="GpuModeCombo" DockPanel.Dock="Right" Width="210" VerticalAlignment="Center" SelectionChanged="ComboSettingChanged">
+                                        <ComboBoxItem Tag="host" Content="硬件加速（推荐）" />
+                                        <ComboBoxItem Tag="angle_indirect" Content="兼容模式（ANGLE 防花屏）" />
+                                        <ComboBoxItem Tag="swiftshader_indirect" Content="软件渲染（兜底）" />
+                                    </ComboBox>
+                                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                        <TextBlock Text="显卡渲染模式" FontSize="14" FontWeight="Medium" />
+                                        <TextBlock Text="若应用仍出现花屏或闪退，请改为「兼容模式（ANGLE）」并冷启动" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource AppTextSecondaryBrush}" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <CheckBox x:Name="DisableVulkanCheck"
+                                          Content="禁用模拟 Vulkan（推荐，修复 Edge / 浏览器与多数应用闪退并稳定快照）"
+                                          Margin="0,10,0,0"
+                                          Click="SettingChanged" />
+                            </StackPanel>
                         </Border>
 
                         <TextBlock Text="硬件性能与系统" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="2,14,0,8" />
@@ -570,8 +576,11 @@
                         </Border>
 
                         <DockPanel Margin="2,14,0,8">
-                            <Button DockPanel.Dock="Right" Content="复制日志" Padding="12,4" FontSize="12.5" Click="BtnCopyLogs_Click" />
-                            <TextBlock Text="运行日志（遇到问题可一键复制发给助手排查）" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource AppTextSecondaryBrush}" />
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="BtnCrashDiag" Content="抓取闪退日志" Padding="12,4" FontSize="12.5" Margin="0,0,8,0" Click="BtnCrashDiag_Click" />
+                                <Button Content="复制日志" Padding="12,4" FontSize="12.5" Click="BtnCopyLogs_Click" />
+                            </StackPanel>
+                            <TextBlock Text="运行日志（应用闪退后可点「抓取闪退日志」自动诊断并复制）" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource AppTextSecondaryBrush}" />
                         </DockPanel>
                         <TextBox x:Name="LogTextBox"
                                  Height="250"

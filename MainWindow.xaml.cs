@@ -136,6 +136,7 @@ public partial class MainWindow : Window
             PresetUltra.IsChecked = cfg.PerformancePreset == "ultra";
 
             SelectComboByTag(GpuModeCombo, cfg.GpuMode);
+            DisableVulkanCheck.IsChecked = cfg.DisableVulkan;
             SelectComboByTag(StorageCombo, cfg.StorageGb.ToString());
             SelectComboByTag(ApiLevelCombo, cfg.ApiLevel.ToString());
 
@@ -289,6 +290,7 @@ public partial class MainWindow : Window
 
         if (GpuModeCombo.SelectedItem is ComboBoxItem gpuItem && gpuItem.Tag is string gpuTag)
             cfg.GpuMode = gpuTag;
+        cfg.DisableVulkan = DisableVulkanCheck.IsChecked == true;
         if (StorageCombo.SelectedItem is ComboBoxItem stItem && int.TryParse(stItem.Tag?.ToString(), out var stGb))
             cfg.StorageGb = stGb;
         if (ApiLevelCombo.SelectedItem is ComboBoxItem apiItem && int.TryParse(apiItem.Tag?.ToString(), out var api))
@@ -683,6 +685,35 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ShowToast(ex.Message);
+        }
+    }
+
+    private async void BtnCrashDiag_Click(object sender, RoutedEventArgs e)
+    {
+        BtnCrashDiag.IsEnabled = false;
+        try
+        {
+            var (summary, raw) = await _runner.CaptureCrashReportAsync();
+            try
+            {
+                var snippet = string.Join(
+                    Environment.NewLine,
+                    raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).TakeLast(80));
+                Clipboard.SetText($"[LiteDroid 闪退诊断]\n{summary}\n\n{snippet}");
+            }
+            catch
+            {
+                // Clipboard access is best-effort.
+            }
+            ShowToast(summary);
+        }
+        catch (Exception ex)
+        {
+            ShowToast("抓取闪退日志失败：" + ex.Message);
+        }
+        finally
+        {
+            BtnCrashDiag.IsEnabled = true;
         }
     }
 

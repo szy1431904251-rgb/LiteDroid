@@ -131,6 +131,9 @@ public sealed class LauncherConfig
     /// <summary>host, angle_indirect, or swiftshader_indirect</summary>
     public string GpuMode { get; set; } = "host";
 
+    /// <summary>Disable guest Vulkan (-feature -Vulkan) to fix Chromium/Edge/WebView/game crashes and unstable snapshots on Windows.</summary>
+    public bool DisableVulkan { get; set; } = true;
+
     private string? _proxyMode;
     private bool _legacyEnabled;
     public bool ProxyEnabled
@@ -232,6 +235,7 @@ public sealed class LauncherConfig
         Orientation = Orientation,
         MaxFps = MaxFps,
         GpuMode = GpuMode,
+        DisableVulkan = DisableVulkan,
         _proxyMode = _proxyMode,
         _legacyEnabled = _legacyEnabled,
         AutoToolbar = AutoToolbar,

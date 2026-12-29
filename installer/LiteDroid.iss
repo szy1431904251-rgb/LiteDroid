@@ -2,7 +2,7 @@
 ; User-level installer (no UAC required) so LiteDroidData\ next to the EXE stays writable.
 
 #define MyAppName "LiteDroid"
-#define MyAppVersion "2.4.1"
+#define MyAppVersion "2.4.2"
 #define MyAppPublisher "LiteDroid Contributors"
 #define MyAppExeName "LiteDroid.exe"
 

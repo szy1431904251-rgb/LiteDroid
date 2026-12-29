@@ -106,41 +106,28 @@ public sealed class EmulatorRunner
         }
         var serial = $"emulator-{port}";
 
-        var args = new List<string>
-        {
-            "-port", port.ToString(),
-            "-avd", LauncherPaths.DefaultAvdName,
-            "-gpu", cfg.GpuMode,
-            "-no-boot-anim",
-            "-no-metrics",
-            "-netdelay", "none",
-            "-netspeed", "full",
-        };
+        var args = BuildLaunchArgs(cfg, port, proxy, coldBoot, wipeData);
 
         if (proxy.Enabled)
         {
-            args.Add("-http-proxy");
-            args.Add(proxy.FullUrl);
             var mode = proxy.Source == "system" ? "跟随主机代理" : "手动代理";
             _log($"[启动] {mode} {proxy.FullUrl} · 安卓 {proxy.Guest}");
         }
         else _log("[启动] 使用主机默认路由");
 
         var (w, h, _) = cfg.GetDimensions();
+        var vulkanHint = cfg.DisableVulkan ? "关闭(兼容)" : "开启";
         if (wipeData)
         {
-            args.Add("-wipe-data");
-            args.Add("-no-snapshot-load");
             _log("[启动] 正在以「恢复出厂设置」模式重新初始化手机...");
         }
         else if (coldBoot)
         {
-            args.Add("-no-snapshot-load");
-            _log($"[启动] 正在以「冷启动修复」模式开机（{w}x{h} @ {cfg.MaxFps} FPS）...");
+            _log($"[启动] 正在以「冷启动修复」模式开机（{w}x{h} @ {cfg.MaxFps} FPS | 显卡: {cfg.GpuMode} | Vulkan: {vulkanHint}）...");
         }
         else
         {
-            _log($"[启动] 正在启动 Google Play 模拟器（{w}x{h} @ {cfg.MaxFps} FPS | 显卡: {cfg.GpuMode} | {cfg.CpuCores}核 / {cfg.RamMb}MB）...");
+            _log($"[启动] 正在启动 Google Play 模拟器（{w}x{h} @ {cfg.MaxFps} FPS | 显卡: {cfg.GpuMode} | Vulkan: {vulkanHint} | {cfg.CpuCores}核 / {cfg.RamMb}MB）...");
         }
         _log($"[启动] 已分配模拟器序列号: {serial}");
 
@@ -665,15 +652,59 @@ public sealed class EmulatorRunner
         return "'" + text.Replace("'", "'\\''").Replace(" ", "%s") + "'";
     }
 
+    internal static IReadOnlyList<string> BuildLaunchArgs(
+        LauncherConfig cfg,
+        int port,
+        EffectiveProxy proxy,
+        bool coldBoot,
+        bool wipeData)
+    {
+        var args = new List<string>
+        {
+            "-port", port.ToString(),
+            "-avd", LauncherPaths.DefaultAvdName,
+            "-gpu", cfg.GpuMode,
+            "-no-boot-anim",
+            "-no-metrics",
+            "-netdelay", "none",
+            "-netspeed", "full",
+        };
+
+        if (cfg.DisableVulkan)
+        {
+            args.Add("-feature");
+            args.Add("-Vulkan");
+        }
+
+        if (proxy.Enabled)
+        {
+            args.Add("-http-proxy");
+            args.Add(proxy.FullUrl);
+        }
+
+        if (wipeData)
+        {
+            args.Add("-wipe-data");
+            args.Add("-no-snapshot-load");
+        }
+        else if (coldBoot)
+        {
+            args.Add("-no-snapshot-load");
+        }
+
+        return args;
+    }
+
     public async Task ShortcutAsync(string action, string text = "")
     {
         var serial = CurrentSerial();
         switch (action)
         {
             case "rotate":
-                var current = await CommandAsync(serial, "shell", "settings", "get", "system", "user_rotation");
-                await CommandAsync(serial, "shell", "settings", "put", "system", "accelerometer_rotation", "0");
-                await CommandAsync(serial, "shell", "settings", "put", "system", "user_rotation", NextRotation(current).ToString());
+                // Unlock Android auto-rotation in case an older build or snapshot locked accelerometer_rotation=0.
+                try { await CommandAsync(serial, "shell", "settings", "put", "system", "accelerometer_rotation", "1"); } catch { }
+                try { await CommandAsync(serial, "shell", "wm", "user-rotation", "free"); } catch { }
+                await CommandAsync(serial, "emu", "rotate");
                 break;
             case "paste":
                 await CommandAsync(serial, "shell", "input", "text", InputArgument(text));
@@ -692,6 +723,80 @@ public sealed class EmulatorRunner
                 break;
             default: throw new ArgumentException(nameof(action));
         }
+    }
+
+    internal static string DiagnoseCrashLog(string logText)
+    {
+        var lines = (logText ?? string.Empty)
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(l => !l.StartsWith("--------- beginning of", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        if (lines.Length == 0)
+        {
+            return "暂未在 crash 缓冲区发现崩溃记录；请先打开一次闪退的应用，然后立即点「抓取闪退日志」。";
+        }
+
+        var joined = string.Join('\n', lines);
+
+        if (joined.Contains("libvulkan", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("goldfish_vulkan", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("SkiaVk", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("VK_ERROR", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("vulkan", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("libGLES", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("EGL_BAD", StringComparison.OrdinalIgnoreCase))
+        {
+            return "检测到显卡/Vulkan 渲染异常：请确认「禁用模拟 Vulkan」已勾选，或将显卡渲染模式改为「兼容模式（ANGLE）」后点一次「冷启动开机」。";
+        }
+
+        if (joined.Contains("UnsatisfiedLinkError", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("dlopen failed", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("libndk_translation", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("is 32-bit instead of 64-bit", StringComparison.OrdinalIgnoreCase))
+        {
+            return "检测到 ARM/原生库架构或转译异常：建议改从 Google Play 商店安装该应用，或在「性能与画面」切换 Android 13 镜像测试。";
+        }
+
+        if (joined.Contains("OutOfMemoryError", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("lowmemorykiller", StringComparison.OrdinalIgnoreCase))
+        {
+            return "检测到内存不足（OOM）：建议在「性能与画面」调高性能档位后点「冷启动开机」。";
+        }
+
+        if (joined.Contains("Fatal signal", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("SIGABRT", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("SIGSEGV", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("SecurityException", StringComparison.OrdinalIgnoreCase))
+        {
+            return "检测到应用原生层崩溃或防模拟器/完整性检测退出（详细堆栈已写入日志并复制到剪贴板，可发给助手定位）。";
+        }
+
+        return "已抓取最近错误日志并写入下方日志栏（可复制到剪贴板发给助手分析）。";
+    }
+
+    public async Task<(string Summary, string RawLog)> CaptureCrashReportAsync()
+    {
+        var serial = CurrentSerial();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var raw = await RunAdbSilentAsync(_cfgMgr.Paths, serial, timeout.Token, "logcat", "-b", "crash", "-d", "-t", "120");
+        var hasCrashLines = raw
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(l => !l.StartsWith("--------- beginning of", StringComparison.OrdinalIgnoreCase));
+
+        if (!hasCrashLines)
+        {
+            raw = await RunAdbSilentAsync(_cfgMgr.Paths, serial, timeout.Token, "logcat", "-d", "-t", "80", "*:E");
+        }
+
+        var summary = DiagnoseCrashLog(raw);
+        _log("[闪退诊断] " + summary);
+        foreach (var line in raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).TakeLast(60))
+        {
+            _log("  [CRASH] " + line);
+        }
+
+        return (summary, raw);
     }
 
     public async Task<string> ScreenshotAsync()

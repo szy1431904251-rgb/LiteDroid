@@ -32,6 +32,8 @@ public static class AvdConfigurator
             ["hw.keyboard"] = "yes",
             ["hw.audioInput"] = "yes",
             ["hw.audioOutput"] = "yes",
+            ["hw.accelerometer"] = "yes",
+            ["hw.sensors.orientation"] = "yes",
             ["hw.lcd.width"] = w.ToString(),
             ["hw.lcd.height"] = h.ToString(),
             ["hw.lcd.density"] = dpi.ToString(),
