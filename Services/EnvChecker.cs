@@ -192,7 +192,7 @@ public static class EnvChecker
                 UseProxy = true,
             };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("LiteDroid/2.1.1");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("LiteDroid/2.2.1");
 
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://dl.google.com/android/repository/repository2-3.xml");
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);

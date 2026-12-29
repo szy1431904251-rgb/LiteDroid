@@ -1,8 +1,8 @@
-﻿; Inno Setup 6 script for LiteDroid (native .NET 10 WPF)
+; Inno Setup 6 script for LiteDroid (native .NET 10 WPF)
 ; User-level installer (no UAC required) so LiteDroidData\ next to the EXE stays writable.
 
 #define MyAppName "LiteDroid"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.2.1"
 #define MyAppPublisher "LiteDroid Contributors"
 #define MyAppExeName "LiteDroid.exe"
 
@@ -20,6 +20,7 @@ OutputBaseFilename=LiteDroid-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\Assets\LiteDroid.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
