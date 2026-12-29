@@ -5,8 +5,11 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using PlayEmulatorLauncher.Models;
 
 namespace PlayEmulatorLauncher.Services;
@@ -21,12 +24,19 @@ public sealed class OneClickInstaller
 {
     private sealed record EffectiveProxy(bool Enabled, string Host, int Port, string FullUrl, string Source);
 
-    private const string AdoptiumJdk17WinUrl =
-        "https://api.adoptium.net/v3/binary/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk";
+    private sealed class DownloadMeta
+    {
+        public string Url { get; set; } = string.Empty;
+        public string? ETag { get; set; }
+        public DateTimeOffset? LastModified { get; set; }
+    }
+
+    private const string AdoptiumJdk17AssetsApiUrl =
+        "https://api.adoptium.net/v3/assets/latest/17/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse";
     private const string GoogleRepoXmlUrl =
         "https://dl.google.com/android/repository/repository2-3.xml";
-    private const string FallbackCmdToolsUrl =
-        "https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip";
+    private const string GoogleRepoBaseUrl =
+        "https://dl.google.com/android/repository/";
 
     private const long MinCmdToolsRevision = 11076708;
     private static readonly Regex CmdToolsRegex = new(@"commandlinetools-win-([0-9]+)_latest\.zip", RegexOptions.Compiled);
@@ -114,22 +124,29 @@ public sealed class OneClickInstaller
                 break;
         }
 
-        // Step 1: Portable JDK 17
+        // Step 1: Portable JDK 17 (with mandatory SHA-256 verification)
         if (string.IsNullOrEmpty(p.JavaHome()))
         {
-            _log("[1/5] 正在下载便携版 Java 17 运行环境（不污染系统）...");
-            Report(true, 5, "第 1/5 步：准备 Java 环境", "正在连接 Adoptium 下载便携版 OpenJDK 17...");
+            _log("[1/5] 正在获取便携版 OpenJDK 17 下载地址与 SHA-256 校验值...");
+            Report(true, 5, "第 1/5 步：准备 Java 环境", "正在查询 Adoptium 官方 OpenJDK 17 元数据与校验值...");
+
+            var (jdkUrl, jdkSha256) = await ResolveJdkAssetAsync(effProxy, ct);
+            _log($"[1/5] 下载地址: {jdkUrl}");
 
             var jdkZip = Path.Combine(p.TempDir, "jdk17.zip");
-            await DownloadFileAsync(effProxy, AdoptiumJdk17WinUrl, jdkZip, (dl, total) =>
+            await DownloadFileAsync(effProxy, jdkUrl, jdkZip, (dl, total) =>
             {
                 if (total > 0)
                 {
-                    var pct = 5 + (int)(dl * 12.0 / total);
+                    var pct = 5 + (int)(dl * 11.0 / total);
                     Report(true, pct, "第 1/5 步：下载 Java 环境",
                         $"已下载 {dl / 1048576.0:F1} MB / {total / 1048576.0:F1} MB");
                 }
             }, ct);
+
+            Report(true, 17, "第 1/5 步：校验 Java 安装包", "正在校验 SHA-256 哈希...");
+            await VerifyFileHashAsync(jdkZip, jdkSha256, "sha256", ct);
+            _log("[1/5] Java 安装包 SHA-256 校验通过");
 
             Report(true, 18, "第 1/5 步：解压 Java 环境", "正在解压便携版 Java...");
             ExtractZipSafe(jdkZip, p.JdkDir);
@@ -141,25 +158,29 @@ public sealed class OneClickInstaller
             _log("[1/5] 检测到便携版 Java 已存在，跳过下载");
         }
 
-        // Step 2: Android Command-line Tools
+        // Step 2: Android Command-line Tools (with mandatory manifest checksum verification)
         if (!File.Exists(p.SdkManagerPath))
         {
-            _log("[2/5] 正在获取 Google 官方 Android 命令行工具...");
-            Report(true, 22, "第 2/5 步：下载 Google 工具链", "正在查询最新版本下载地址...");
+            _log("[2/5] 正在获取 Google 官方 Android 命令行工具与校验值...");
+            Report(true, 22, "第 2/5 步：下载 Google 工具链", "正在查询最新版本下载地址与校验值...");
 
-            var cmdUrl = await ResolveCmdToolsUrlAsync(effProxy, ct);
-            _log($"[2/5] 下载地址: {cmdUrl}");
+            var (cmdUrl, cmdChecksum, cmdAlgo) = await ResolveCmdToolsAssetAsync(effProxy, ct);
+            _log($"[2/5] 下载地址: {cmdUrl}（校验算法: {cmdAlgo.ToUpperInvariant()}）");
 
             var cmdZip = Path.Combine(p.TempDir, "cmdline-tools.zip");
             await DownloadFileAsync(effProxy, cmdUrl, cmdZip, (dl, total) =>
             {
                 if (total > 0)
                 {
-                    var pct = 22 + (int)(dl * 10.0 / total);
+                    var pct = 22 + (int)(dl * 9.0 / total);
                     Report(true, pct, "第 2/5 步：下载 Google 工具链",
                         $"已下载 {dl / 1048576.0:F1} MB / {total / 1048576.0:F1} MB");
                 }
             }, ct);
+
+            Report(true, 32, "第 2/5 步：校验 Google 工具链", $"正在校验 {cmdAlgo.ToUpperInvariant()} 哈希...");
+            await VerifyFileHashAsync(cmdZip, cmdChecksum, cmdAlgo, ct);
+            _log($"[2/5] Google 工具链 {cmdAlgo.ToUpperInvariant()} 校验通过");
 
             Report(true, 33, "第 2/5 步：解压 Google 工具链", "正在整理目录结构...");
             var extractTmp = Path.Combine(p.TempDir, "cmdline-extract");
@@ -194,7 +215,7 @@ public sealed class OneClickInstaller
         var proxyArgs = BuildSdkProxyArgs(effProxy);
         var extraJavaOpts = BuildSdkJavaOpts(effProxy);
 
-        // Step 3: Accept licenses automatically
+        // Step 3: Accept licenses automatically (user already confirmed upstream license dialog)
         _log("[3/5] 正在自动确认 Google 官方软件许可协议...");
         Report(true, 38, "第 3/5 步：确认官方协议", "正在自动同意 Android SDK 许可协议...");
         var licArgs = BuildSdkArgs(p.SdkDir, proxyArgs, "--licenses");
@@ -208,7 +229,6 @@ public sealed class OneClickInstaller
         }
 
         // Step 4: Install platform-tools, emulator, and Google Play system image sequentially
-        // so already-installed packages are skipped and each package gets automatic retries.
         var sysImgPkg = cfg.SystemImagePackage;
         var androidVer = cfg.ApiLevel switch { 33 => 13, 35 => 15, _ => 14 };
         _log($"[4/5] 正在分步下载模拟器引擎与 Android {androidVer} (Google Play) 镜像，文件约 2GB 请耐心等待...");
@@ -254,9 +274,9 @@ public sealed class OneClickInstaller
                 step.Pkg, step.Label, step.StartPct, step.EndPct, ct);
         }
 
-        // Best-effort download of Google AEHD driver (helpful for AMD hosts when Hyper-V is off)
+        // Best-effort download of Google AEHD driver package (never auto-installed with elevation)
         _log("[4/5] 正在顺便获取 Google 官方硬件加速驱动包（AEHD）...");
-        var aehdArgs = BuildSdkArgs(p.SdkDir, proxyArgs, "--install \"extras;google;Android_Emulator_Hypervisor_Driver\"");
+        var aehdArgs = BuildSdkArgs(p.SdkDir, proxyArgs, "--install", "extras;google;Android_Emulator_Hypervisor_Driver");
         var (aehdCode, _) = await RunBatchAsync(p, p.SdkManagerPath, aehdArgs, extraJavaOpts, string.Empty, null, ct);
         if (aehdCode != 0)
         {
@@ -265,9 +285,16 @@ public sealed class OneClickInstaller
 
         // Step 5: Create & tune PlayPhone AVD
         _log("[5/5] 正在创建带 Google Play 商店的虚拟手机并优化性能配置...");
-        Report(true, 90, "第 5/5 步：创建虚拟手机", "正在创建 PlayPhone 并应用 AMD 高性能与大存储调优...");
+        Report(true, 90, "第 5/5 步：创建虚拟手机", "正在创建 PlayPhone 并应用性能与存储配置...");
 
-        var createArgs = $"create avd --name \"{LauncherPaths.DefaultAvdName}\" --package \"{sysImgPkg}\" --device pixel_7 --force";
+        IReadOnlyList<string> createArgs =
+        [
+            "create", "avd",
+            "--name", LauncherPaths.DefaultAvdName,
+            "--package", sysImgPkg,
+            "--device", "pixel_7",
+            "--force",
+        ];
         var (createCode, createHint) = await RunBatchAsync(p, p.AvdManagerPath, createArgs, extraJavaOpts, "no\n", null, ct);
         if (createCode != 0)
         {
@@ -282,7 +309,7 @@ public sealed class OneClickInstaller
 
     private async Task InstallSdkPackageWithRetryAsync(
         LauncherPaths p,
-        string proxyArgs,
+        IReadOnlyList<string> proxyArgs,
         string extraJavaOpts,
         string pkg,
         string label,
@@ -309,7 +336,7 @@ public sealed class OneClickInstaller
                     $"网络波动，正在第 {attempt}/{maxAttempts} 次重试 {label}...");
             }
 
-            var installArgs = BuildSdkArgs(p.SdkDir, proxyArgs, $"--install \"{pkg}\"");
+            var installArgs = BuildSdkArgs(p.SdkDir, proxyArgs, "--install", pkg);
             var (code, hint) = await RunBatchAsync(
                 p, p.SdkManagerPath, installArgs, extraJavaOpts,
                 string.Concat(Enumerable.Repeat("y\n", 10)),
@@ -430,41 +457,201 @@ public sealed class OneClickInstaller
         }
 
         var client = new HttpClient(handler) { Timeout = timeout };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.0.2");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.1.0");
         return client;
     }
 
-    private static async Task<string> ResolveCmdToolsUrlAsync(EffectiveProxy effProxy, CancellationToken ct)
+    private static async Task<(string Url, string Sha256)> ResolveJdkAssetAsync(EffectiveProxy effProxy, CancellationToken ct)
     {
         try
         {
             using var client = CreateHttpClient(effProxy, TimeSpan.FromSeconds(20));
-            var xml = await client.GetStringAsync(GoogleRepoXmlUrl, ct);
-            var matches = CmdToolsRegex.Matches(xml);
-            long bestRev = -1;
-            string? bestFile = null;
-            foreach (Match m in matches)
+            var json = await client.GetStringAsync(AdoptiumJdk17AssetsApiUrl, ct);
+            if (TryParseAdoptiumAssetJson(json, out var url, out var sha256))
             {
-                if (m.Groups.Count >= 2 && long.TryParse(m.Groups[1].Value, out var rev) && rev > bestRev)
-                {
-                    bestRev = rev;
-                    bestFile = m.Value;
-                }
-            }
-            if (bestFile is not null && bestRev >= MinCmdToolsRevision)
-            {
-                return "https://dl.google.com/android/repository/" + bestFile;
+                return (url, sha256);
             }
         }
         catch (OperationCanceledException)
         {
             throw;
         }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"获取 OpenJDK 17 官方元数据与 SHA-256 校验值失败，已中止安装：{ex.Message}", ex);
+        }
+
+        throw new InvalidOperationException("未能从 Adoptium 官方接口解析到带 SHA-256 校验值的 Windows OpenJDK 17 ZIP 包，已中止安装");
+    }
+
+    internal static bool TryParseAdoptiumAssetJson(string json, out string downloadUrl, out string sha256Hex)
+    {
+        downloadUrl = string.Empty;
+        sha256Hex = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(json)) return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return false;
+
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (!item.TryGetProperty("binary", out var binary)) continue;
+                if (!binary.TryGetProperty("package", out var pkg)) continue;
+                if (!pkg.TryGetProperty("link", out var linkProp) || !pkg.TryGetProperty("checksum", out var sumProp))
+                    continue;
+
+                var link = linkProp.GetString()?.Trim();
+                var checksum = sumProp.GetString()?.Trim();
+                if (string.IsNullOrEmpty(link) || string.IsNullOrEmpty(checksum)) continue;
+                if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) continue;
+                if (!uri.AbsolutePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!IsValidHex(checksum, 64)) continue;
+
+                downloadUrl = link;
+                sha256Hex = checksum.ToLowerInvariant();
+                return true;
+            }
+        }
         catch
         {
-            // Fall back to known working revision.
+            return false;
         }
-        return FallbackCmdToolsUrl;
+
+        return false;
+    }
+
+    private static async Task<(string Url, string Checksum, string Algorithm)> ResolveCmdToolsAssetAsync(EffectiveProxy effProxy, CancellationToken ct)
+    {
+        try
+        {
+            using var client = CreateHttpClient(effProxy, TimeSpan.FromSeconds(20));
+            var xml = await client.GetStringAsync(GoogleRepoXmlUrl, ct);
+            if (TryParseCmdToolsFromRepoXml(xml, out var url, out var checksum, out var algo))
+            {
+                return (url, checksum, algo);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"获取 Google 官方工具链清单与校验值失败，已中止安装：{ex.Message}", ex);
+        }
+
+        throw new InvalidOperationException("未能在 Google 官方 repository2-3.xml 清单中找到带校验值的新版 Windows cmdline-tools，已中止安装");
+    }
+
+    internal static bool TryParseCmdToolsFromRepoXml(
+        string xml,
+        out string url,
+        out string checksumHex,
+        out string checksumAlgo)
+    {
+        url = string.Empty;
+        checksumHex = string.Empty;
+        checksumAlgo = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(xml)) return false;
+
+        try
+        {
+            var doc = XDocument.Parse(xml);
+            long bestRev = -1;
+            string? bestUrl = null;
+            string? bestChecksum = null;
+            string? bestAlgo = null;
+
+            foreach (var complete in doc.Descendants().Where(e => e.Name.LocalName == "complete"))
+            {
+                var urlElem = complete.Elements().FirstOrDefault(e => e.Name.LocalName == "url");
+                var sumElem = complete.Elements().FirstOrDefault(e => e.Name.LocalName == "checksum");
+                if (urlElem is null || sumElem is null) continue;
+
+                var rawUrl = urlElem.Value.Trim();
+                var rawSum = sumElem.Value.Trim();
+                if (string.IsNullOrEmpty(rawUrl) || string.IsNullOrEmpty(rawSum)) continue;
+
+                var match = CmdToolsRegex.Match(rawUrl);
+                if (!match.Success || !long.TryParse(match.Groups[1].Value, out var rev)) continue;
+                if (rev < MinCmdToolsRevision) continue;
+
+                var typeAttr = sumElem.Attribute("type")?.Value.Trim().ToLowerInvariant();
+                string? algo = typeAttr switch
+                {
+                    "sha-256" or "sha256" when IsValidHex(rawSum, 64) => "sha256",
+                    "sha-1" or "sha1" when IsValidHex(rawSum, 40) => "sha1",
+                    null or "" when IsValidHex(rawSum, 64) => "sha256",
+                    null or "" when IsValidHex(rawSum, 40) => "sha1",
+                    _ => null,
+                };
+                if (algo is null) continue;
+
+                if (rev > bestRev)
+                {
+                    bestRev = rev;
+                    bestUrl = Uri.TryCreate(rawUrl, UriKind.Absolute, out var absUri) && absUri.Scheme == Uri.UriSchemeHttps
+                        ? absUri.ToString()
+                        : GoogleRepoBaseUrl + rawUrl.TrimStart('/');
+                    bestChecksum = rawSum.ToLowerInvariant();
+                    bestAlgo = algo;
+                }
+            }
+
+            if (bestUrl is not null && bestChecksum is not null && bestAlgo is not null)
+            {
+                url = bestUrl;
+                checksumHex = bestChecksum;
+                checksumAlgo = bestAlgo;
+                return true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    private static bool IsValidHex(string value, int expectedLength)
+    {
+        if (value.Length != expectedLength) return false;
+        foreach (var c in value)
+        {
+            var ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    internal static async Task VerifyFileHashAsync(string filePath, string expectedHex, string algorithm, CancellationToken ct)
+    {
+        var normalizedAlgo = algorithm.Trim().ToLowerInvariant();
+        var expectedBytes = Convert.FromHexString(expectedHex.Trim());
+        byte[] actualBytes;
+
+        await using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            actualBytes = normalizedAlgo switch
+            {
+                "sha256" or "sha-256" => await SHA256.HashDataAsync(fs, ct),
+                "sha1" or "sha-1" => await SHA1.HashDataAsync(fs, ct),
+                _ => throw new NotSupportedException($"不支持的校验算法: {algorithm}"),
+            };
+        }
+
+        if (!CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes))
+        {
+            TryDelete(filePath);
+            var actualHex = Convert.ToHexString(actualBytes).ToLowerInvariant();
+            throw new InvalidDataException(
+                $"文件 {normalizedAlgo.ToUpperInvariant()} 校验失败，已删除损坏或被篡改的文件（预期 {expectedHex.ToLowerInvariant()}，实际 {actualHex}）");
+        }
     }
 
     private static async Task DownloadFileAsync(
@@ -474,34 +661,50 @@ public sealed class OneClickInstaller
         Action<long, long> onProgress,
         CancellationToken ct)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(dstPath)!);
+        using var client = CreateHttpClient(effProxy, Timeout.InfiniteTimeSpan);
+        await DownloadFileWithClientAsync(client, url, dstPath, onProgress, ct);
+    }
+
+    internal static async Task DownloadFileWithClientAsync(
+        HttpClient client,
+        string url,
+        string dstPath,
+        Action<long, long>? onProgress,
+        CancellationToken ct)
+    {
+        var dir = Path.GetDirectoryName(dstPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
         var partPath = dstPath + ".part";
+        var metaPath = partPath + ".meta";
         const int maxAttempts = 3;
         Exception? lastErr = null;
-
-        using var client = CreateHttpClient(effProxy, Timeout.InfiniteTimeSpan);
 
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             try
             {
                 ct.ThrowIfCancellationRequested();
-                var retryNeeded = await DownloadOnceAsync(client, url, partPath, dstPath, onProgress, ct);
+                var retryNeeded = await DownloadOnceAsync(client, url, partPath, metaPath, dstPath, onProgress, ct);
                 if (!retryNeeded)
                 {
                     return;
                 }
-                lastErr = new IOException("下载断点续传范围无效");
+                lastErr = new IOException("下载断点续传校验未通过，正在重新下载");
             }
             catch (OperationCanceledException)
             {
                 TryDelete(partPath);
+                TryDelete(metaPath);
                 throw;
             }
             catch (Exception ex) when (attempt < maxAttempts)
             {
                 lastErr = ex;
-                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
             }
         }
 
@@ -512,20 +715,45 @@ public sealed class OneClickInstaller
         HttpClient client,
         string url,
         string partPath,
+        string metaPath,
         string dstPath,
-        Action<long, long> onProgress,
+        Action<long, long>? onProgress,
         CancellationToken ct)
     {
         long offset = 0;
+        DownloadMeta? meta = null;
+
         if (File.Exists(partPath))
         {
             offset = new FileInfo(partPath).Length;
+            meta = ReadDownloadMeta(metaPath);
         }
 
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        if (offset > 0)
+        var canResume = false;
+        if (offset > 0 && meta is not null && string.Equals(meta.Url, url, StringComparison.Ordinal))
         {
-            req.Headers.Range = new RangeHeaderValue(offset, null);
+            if (!string.IsNullOrEmpty(meta.ETag) &&
+                EntityTagHeaderValue.TryParse(meta.ETag, out var etag) &&
+                !etag.IsWeak)
+            {
+                req.Headers.Range = new RangeHeaderValue(offset, null);
+                req.Headers.IfRange = new RangeConditionHeaderValue(etag);
+                canResume = true;
+            }
+            else if (meta.LastModified.HasValue)
+            {
+                req.Headers.Range = new RangeHeaderValue(offset, null);
+                req.Headers.IfRange = new RangeConditionHeaderValue(meta.LastModified.Value);
+                canResume = true;
+            }
+        }
+
+        if (offset > 0 && !canResume)
+        {
+            TryDelete(partPath);
+            TryDelete(metaPath);
+            offset = 0;
         }
 
         using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -533,20 +761,36 @@ public sealed class OneClickInstaller
         if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
         {
             TryDelete(partPath);
+            TryDelete(metaPath);
             return true;
         }
 
         FileMode mode;
         long downloaded;
         long total;
-        if (resp.StatusCode == HttpStatusCode.PartialContent)
+        if (resp.StatusCode == HttpStatusCode.PartialContent && canResume)
         {
+            var from = resp.Content.Headers.ContentRange?.From;
+            if (from.HasValue && from.Value != offset)
+            {
+                TryDelete(partPath);
+                TryDelete(metaPath);
+                return true;
+            }
             mode = FileMode.Append;
             downloaded = offset;
             total = resp.Content.Headers.ContentLength is { } len ? offset + len : -1;
         }
         else if (resp.StatusCode == HttpStatusCode.OK)
         {
+            var freshMeta = new DownloadMeta
+            {
+                Url = url,
+                ETag = resp.Headers.ETag is { IsWeak: false } strong ? strong.ToString() : null,
+                LastModified = resp.Content.Headers.LastModified,
+            };
+            WriteDownloadMeta(metaPath, freshMeta);
+
             mode = FileMode.Create;
             downloaded = 0;
             total = resp.Content.Headers.ContentLength ?? -1;
@@ -573,17 +817,43 @@ public sealed class OneClickInstaller
 
                 if (sw.ElapsedMilliseconds >= 200)
                 {
-                    onProgress(downloaded, total);
+                    onProgress?.Invoke(downloaded, total);
                     sw.Restart();
                 }
             }
 
-            onProgress(downloaded, total);
+            onProgress?.Invoke(downloaded, total);
         }
 
         if (File.Exists(dstPath)) File.Delete(dstPath);
         File.Move(partPath, dstPath);
+        TryDelete(metaPath);
         return false;
+    }
+
+    private static DownloadMeta? ReadDownloadMeta(string metaPath)
+    {
+        try
+        {
+            if (!File.Exists(metaPath)) return null;
+            return JsonSerializer.Deserialize<DownloadMeta>(File.ReadAllText(metaPath));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void WriteDownloadMeta(string metaPath, DownloadMeta meta)
+    {
+        try
+        {
+            File.WriteAllText(metaPath, JsonSerializer.Serialize(meta));
+        }
+        catch
+        {
+            // Best-effort metadata persistence; absence simply disables resume on retry.
+        }
     }
 
     private static void ExtractZipSafe(string zipPath, string destDir)
@@ -611,7 +881,7 @@ public sealed class OneClickInstaller
         }
     }
 
-    private static string? FindCmdToolsRoot(string extractTmp)
+    internal static string? FindCmdToolsRoot(string extractTmp)
     {
         static bool HasSdkManager(string dir) =>
             File.Exists(Path.Combine(dir, "bin", "sdkmanager.bat"));
@@ -638,18 +908,48 @@ public sealed class OneClickInstaller
         return null;
     }
 
-    private static string BuildSdkArgs(string sdkDir, string proxyArgs, string tailArgs)
+    private static IReadOnlyList<string> BuildSdkArgs(string sdkDir, IReadOnlyList<string> proxyArgs, params string[] tailArgs)
     {
-        var sdkArg = $"\"--sdk_root={sdkDir}\"";
-        return string.IsNullOrEmpty(proxyArgs)
-            ? $"{sdkArg} {tailArgs}"
-            : $"{sdkArg} {proxyArgs} {tailArgs}";
+        var list = new List<string>(1 + proxyArgs.Count + tailArgs.Length)
+        {
+            $"--sdk_root={sdkDir}",
+        };
+        list.AddRange(proxyArgs);
+        list.AddRange(tailArgs);
+        return list;
     }
 
-    private static string BuildSdkProxyArgs(EffectiveProxy effProxy)
+    private static IReadOnlyList<string> BuildSdkProxyArgs(EffectiveProxy effProxy)
     {
-        if (!effProxy.Enabled) return string.Empty;
-        return $"\"--proxy=http\" \"--proxy_host={effProxy.Host}\" \"--proxy_port={effProxy.Port}\"";
+        if (!effProxy.Enabled) return [];
+        return
+        [
+            "--proxy=http",
+            $"--proxy_host={effProxy.Host}",
+            $"--proxy_port={effProxy.Port}",
+        ];
+    }
+
+    internal static string FormatCmdBatchArguments(string batPath, IReadOnlyList<string> args)
+    {
+        static string QuotePart(string value)
+        {
+            if (value.Contains('\r') || value.Contains('\n'))
+            {
+                throw new ArgumentException("命令行参数包含非法换行符");
+            }
+            return $"\"{value.Replace("\"", "\\\"")}\"";
+        }
+
+        var parts = new List<string>(args.Count + 1)
+        {
+            QuotePart(batPath),
+        };
+        foreach (var arg in args)
+        {
+            parts.Add(QuotePart(arg));
+        }
+        return $"/S /C \"{string.Join(' ', parts)}\"";
     }
 
     private static string BuildSdkJavaOpts(EffectiveProxy effProxy)
@@ -665,7 +965,7 @@ public sealed class OneClickInstaller
     private async Task<(int ExitCode, string ErrorHint)> RunBatchAsync(
         LauncherPaths p,
         string batPath,
-        string args,
+        IReadOnlyList<string> args,
         string extraJavaOpts,
         string stdinText,
         Action<string>? onLine,
@@ -679,7 +979,7 @@ public sealed class OneClickInstaller
         var psi = new ProcessStartInfo
         {
             FileName = "cmd.exe",
-            Arguments = $"/S /C \"\"{batPath}\" {args}\"",
+            Arguments = FormatCmdBatchArguments(batPath, args),
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -743,7 +1043,7 @@ public sealed class OneClickInstaller
         return (proc.ExitCode, hint);
     }
 
-    private static string ExtractSdkErrorHint(List<string> lines)
+    internal static string ExtractSdkErrorHint(List<string> lines)
     {
         string[] keywords = ["exception", "timed out", "timeout", "failed", "error", "refused", "unable", "warning"];
         for (var i = lines.Count - 1; i >= 0; i--)

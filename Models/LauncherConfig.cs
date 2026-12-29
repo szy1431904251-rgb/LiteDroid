@@ -101,7 +101,7 @@ public sealed class LauncherPaths
 }
 
 /// <summary>
-/// User-facing launcher preferences tuned for 32GB AMD hosts (5900X + RX 7800 XT / Ryzen AI Max 392+).
+/// User-facing launcher preferences.
 /// </summary>
 public sealed class LauncherConfig
 {

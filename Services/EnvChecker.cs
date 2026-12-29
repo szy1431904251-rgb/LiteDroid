@@ -71,12 +71,12 @@ public static class EnvChecker
             var psi = new ProcessStartInfo
             {
                 FileName = p.EmulatorCheckPath,
-                Arguments = "accel",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
+            psi.ArgumentList.Add("accel");
             p.ApplyEnvironment(psi.Environment);
 
             using var proc = Process.Start(psi);
@@ -103,7 +103,7 @@ public static class EnvChecker
 
             if (lower.Contains("not installed") || lower.Contains("haxm") || lower.Contains("aehd") || lower.Contains("hypervisor"))
             {
-                return ("warn", "未检测到虚拟化加速驱动：可点击「安装加速驱动」或开启 Windows「虚拟机平台」（同时确认主板 BIOS 已开启 AMD SVM）");
+                return ("warn", "未检测到虚拟化加速驱动：可点击「安装加速驱动」或开启 Windows「虚拟机平台」（同时确认主板 BIOS 已开启 AMD SVM / Intel VT-x）");
             }
 
             if (!string.IsNullOrWhiteSpace(text))
@@ -129,12 +129,14 @@ public static class EnvChecker
             var psi = new ProcessStartInfo
             {
                 FileName = "powershell",
-                Arguments = "-NoProfile -Command \"(Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1).VirtualizationFirmwareEnabled\"",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add("(Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1).VirtualizationFirmwareEnabled");
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -190,7 +192,7 @@ public static class EnvChecker
                 UseProxy = true,
             };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.0");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.1.0");
 
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://dl.google.com/android/repository/repository2-3.xml");
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);

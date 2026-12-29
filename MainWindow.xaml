@@ -157,7 +157,7 @@
                     </Border>
                     <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="Play 模拟器" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource AppTextPrimaryBrush}" />
-                        <TextBlock Text="原生 EXE · AMD 优化" FontSize="11.5" Foreground="{DynamicResource AppTextTertiaryBrush}" />
+                        <TextBlock Text="原生 Windows 桌面版" FontSize="11.5" Foreground="{DynamicResource AppTextTertiaryBrush}" />
                     </StackPanel>
                 </StackPanel>
 
@@ -336,9 +336,9 @@
                                           VerticalAlignment="Center"
                                           Click="HomeProxyCheck_Click" />
                                 <StackPanel Margin="0,0,16,0">
-                                    <TextBlock Text="本机代理（Google Play / ChatGPT 联网）" FontSize="14" FontWeight="Medium" />
+                                    <TextBlock Text="本机代理（SDK 下载与联网）" FontSize="14" FontWeight="Medium" />
                                     <TextBlock x:Name="HomeProxyDesc"
-                                               Text="未开启 · 如需登录 Google Play 或下载镜像，请先开启代理"
+                                               Text="未开启 · 如网络环境无法直连 Google 下载镜像或使用 Play 商店，可开启本机 HTTP 代理"
                                                FontSize="12"
                                                Margin="0,2,0,0"
                                                Foreground="{DynamicResource AppTextSecondaryBrush}" />
@@ -365,7 +365,7 @@
                         <TextBlock Text="性能与画面" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
 
                         <Border CornerRadius="8" Padding="14,10" Margin="0,0,0,12" Background="{DynamicResource AppInfoBgBrush}">
-                            <TextBlock Text="已针对 AMD 5900X + RX 7800 XT 与 AI Max 392+ (32GB) 预设档位。修改分辨率或帧率上限后，建议回首页点一次「冷启动开机」立即生效。"
+                            <TextBlock Text="修改分辨率、帧率上限或性能档位后，建议回首页点一次「冷启动开机」立即生效。"
                                        FontSize="13"
                                        TextWrapping="Wrap"
                                        Foreground="{DynamicResource AppInfoFgBrush}" />
@@ -398,7 +398,7 @@
                                 </Border>
                                 <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                     <TextBlock Text="屏幕方向" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock Text="刷 ChatGPT / 日常软件推荐竖屏，玩横屏手游可切横屏" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource AppTextSecondaryBrush}" />
+                                    <TextBlock Text="日常应用推荐竖屏，横屏应用或游戏可切换为横屏" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource AppTextSecondaryBrush}" />
                                 </StackPanel>
                             </DockPanel>
                         </Border>
@@ -423,13 +423,13 @@
                         <Border Style="{StaticResource CardBorderStyle}">
                             <DockPanel>
                                 <ComboBox x:Name="GpuModeCombo" DockPanel.Dock="Right" Width="210" VerticalAlignment="Center" SelectionChanged="ComboSettingChanged">
-                                    <ComboBoxItem Tag="host" Content="硬件加速（AMD 推荐）" />
+                                    <ComboBoxItem Tag="host" Content="硬件加速（推荐）" />
                                     <ComboBoxItem Tag="angle_indirect" Content="兼容模式（ANGLE 防花屏）" />
                                     <ComboBoxItem Tag="swiftshader_indirect" Content="软件渲染（兜底）" />
                                 </ComboBox>
                                 <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                     <TextBlock Text="显卡渲染模式" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock Text="个别游戏若在 AMD 显卡下花屏或闪退，请改为「兼容模式」" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource AppTextSecondaryBrush}" />
+                                    <TextBlock Text="若个别应用出现花屏或闪退，请改为「兼容模式（ANGLE）」" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource AppTextSecondaryBrush}" />
                                 </StackPanel>
                             </DockPanel>
                         </Border>
@@ -446,7 +446,7 @@
                                     </StackPanel>
                                 </Border>
                                 <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                    <TextBlock Text="性能档位（32GB 内存优化）" FontSize="14" FontWeight="Medium" />
+                                    <TextBlock Text="性能档位" FontSize="14" FontWeight="Medium" />
                                     <TextBlock Text="省电静音 4核/6G · 流畅游戏 6核/8G · 性能拉满 8核/12G" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource AppTextSecondaryBrush}" />
                                 </StackPanel>
                             </DockPanel>
@@ -490,7 +490,7 @@
                                 <CheckBox x:Name="ProxyEnabledCheck" DockPanel.Dock="Right" Content="开启" VerticalAlignment="Center" Click="ProxyEnabledCheck_Click" />
                                 <StackPanel Margin="0,0,16,0">
                                     <TextBlock Text="启用本机 HTTP 代理" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock Text="开启后，下载 Google 镜像及模拟器内的 Google Play / ChatGPT 会自动走此代理"
+                                    <TextBlock Text="开启后，下载 Android 组件及模拟器网络流量将通过此本机 HTTP 代理转发"
                                                FontSize="12"
                                                Margin="0,2,0,0"
                                                Foreground="{DynamicResource AppTextSecondaryBrush}" />
@@ -513,9 +513,9 @@
                                 </Grid>
 
                                 <WrapPanel Margin="0,10,0,0">
-                                    <Button Content="Clash 默认 (7890)" Tag="127.0.0.1:7890" Margin="0,0,8,4" Padding="10,4" FontSize="12" Click="ProxyPreset_Click" />
-                                    <Button Content="Clash Verge (7897)" Tag="127.0.0.1:7897" Margin="0,0,8,4" Padding="10,4" FontSize="12" Click="ProxyPreset_Click" />
-                                    <Button Content="v2rayN HTTP (10809)" Tag="127.0.0.1:10809" Margin="0,0,8,4" Padding="10,4" FontSize="12" Click="ProxyPreset_Click" />
+                                    <Button Content="本地端口 7890" Tag="127.0.0.1:7890" Margin="0,0,8,4" Padding="10,4" FontSize="12" Click="ProxyPreset_Click" />
+                                    <Button Content="本地端口 7897" Tag="127.0.0.1:7897" Margin="0,0,8,4" Padding="10,4" FontSize="12" Click="ProxyPreset_Click" />
+                                    <Button Content="本地端口 10809" Tag="127.0.0.1:10809" Margin="0,0,8,4" Padding="10,4" FontSize="12" Click="ProxyPreset_Click" />
                                 </WrapPanel>
 
                                 <Border x:Name="ProxyResultBar" CornerRadius="6" Padding="12,8" Margin="0,10,0,0" Visibility="Collapsed" Background="{DynamicResource AppInfoBgBrush}">
@@ -525,7 +525,7 @@
                         </Border>
 
                         <Border CornerRadius="8" Padding="14,10" Margin="0,4,0,0" Background="{DynamicResource AppWarnBgBrush}">
-                            <TextBlock Text="小贴士：如果代理软件里开启了「允许局域网连接」且节点稳定，模拟器里的 Google Play 与 ChatGPT 会更顺畅；登录 ChatGPT 时建议使用干净稳定的节点。"
+                            <TextBlock Text="小贴士：使用本机 HTTP 代理时，请确认代理服务正在运行并监听对应本地端口；修改代理设置后建议使用「冷启动开机」使模拟器网络配置生效。"
                                        FontSize="12.5"
                                        TextWrapping="Wrap"
                                        Foreground="{DynamicResource AppWarnFgBrush}" />
@@ -541,7 +541,7 @@
                                 <Button DockPanel.Dock="Right" Content="安装驱动" Padding="14,6" VerticalAlignment="Center" Click="BtnInstallAehd_Click" />
                                 <StackPanel Margin="0,0,16,0">
                                     <TextBlock Text="安装 Google AEHD 硬件加速驱动" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock Text="若电脑未开启 WSL2 / Hyper-V，安装此驱动可让 AMD 处理器开启满血虚拟化加速"
+                                    <TextBlock Text="若电脑未开启 Windows 虚拟机平台 / Hyper-V，安装 Google AEHD 驱动可启用硬件虚拟化加速（适用于 AMD 与 Intel 处理器）"
                                                FontSize="12"
                                                Margin="0,2,0,0"
                                                Foreground="{DynamicResource AppTextSecondaryBrush}" />

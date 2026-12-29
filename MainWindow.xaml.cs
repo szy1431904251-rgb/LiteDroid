@@ -268,7 +268,7 @@ public partial class MainWindow : Window
         // Proxy hint
         HomeProxyDesc.Text = cfg.ProxyEnabled
             ? $"已开启 · 当前代理地址 {cfg.ProxyAddress}"
-            : "未开启 · 如需下载 Google 镜像或使用 Play 商店 / ChatGPT，请先开启代理";
+            : "未开启 · 如网络环境无法直连 Google 下载镜像或使用 Play 商店，可开启本机 HTTP 代理";
 
         BtnColdBoot.IsEnabled = _env.AllReady && _runState == RunState.Stopped;
     }
@@ -330,6 +330,24 @@ public partial class MainWindow : Window
     // ==================== Main Actions ====================
     private void BtnInstall_Click(object sender, RoutedEventArgs e)
     {
+        var consent = MessageBox.Show(
+            this,
+            "「一键安装环境」将从官方渠道下载并安装以下第三方上游组件（约 2GB）：\n\n" +
+            "• Eclipse Temurin OpenJDK 17（Adoptium）\n" +
+            "  适用许可：GPLv2 with Classpath Exception\n" +
+            "• Google Android SDK 命令行工具、Platform-Tools、Emulator 与 Google Play 系统镜像\n" +
+            "  适用许可：Google Android SDK License Agreement\n" +
+            "• 可选：Google AEHD 硬件加速驱动包（仅预下载，不会自动提权安装；如需安装会再次弹窗由你确认）\n\n" +
+            "点击「是」表示你已知晓并同意上述上游组件的许可协议，并开始下载安装。\n" +
+            "（安装过程中的下载文件会在解压前校验官方哈希值。）",
+            "确认同意上游许可协议",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information,
+            MessageBoxResult.No);
+
+        if (consent != MessageBoxResult.Yes) return;
+
+        AppendLog("[协议] 用户已确认同意上游开源与 Android SDK 许可协议");
         _lastError = null;
         _ = _installer.StartAsync();
         ShowToast("已开始一键安装，请耐心等待下载完成");
@@ -533,6 +551,30 @@ public partial class MainWindow : Window
     // ==================== Tools ====================
     private async void BtnInstallAehd_Click(object sender, RoutedEventArgs e)
     {
+        string validatedPath;
+        try
+        {
+            validatedPath = EmulatorRunner.ValidateAehdInstallerPath(_cfgMgr.Paths);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            this,
+            "即将以 Windows 管理员权限（UAC）运行 Google AEHD 硬件加速驱动安装脚本：\n\n" +
+            $"{validatedPath}\n\n" +
+            "已校验该路径位于便携 SDK 目录内且不包含符号链接或异常字符。\n" +
+            "确认继续并请求管理员权限吗？",
+            "确认提权安装 AEHD 驱动",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
         ShowToast("请在弹出的系统窗口中点击「是」允许安装驱动");
         try
         {
@@ -551,12 +593,13 @@ public partial class MainWindow : Window
         try
         {
             Directory.CreateDirectory(_cfgMgr.Paths.DataDir);
-            Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = $"\"{_cfgMgr.Paths.DataDir}\"",
-                UseShellExecute = true,
-            });
+                UseShellExecute = false,
+            };
+            psi.ArgumentList.Add(_cfgMgr.Paths.DataDir);
+            Process.Start(psi);
         }
         catch (Exception ex)
         {
@@ -604,7 +647,37 @@ public partial class MainWindow : Window
     {
         if (_installer.IsRunning)
         {
+            var confirm = MessageBox.Show(
+                this,
+                "当前正在下载或安装环境组件。\n\n关闭窗口将取消本次安装任务（已下载的部分文件会在下次继续尝试续传或跳过）。确定要退出吗？",
+                "确认取消安装并退出",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+
+            if (confirm != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
             _installer.Cancel();
+            return;
+        }
+
+        if (_runner.State is RunState.Running or RunState.Starting)
+        {
+            var confirm = MessageBox.Show(
+                this,
+                "模拟器仍在运行中。\n\n关闭启动器窗口不会强制关机，模拟器会继续在独立窗口中运行。确定要退出启动器吗？",
+                "确认退出启动器",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No);
+
+            if (confirm != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+            }
         }
     }
 }

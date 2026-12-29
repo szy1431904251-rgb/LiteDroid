@@ -5,7 +5,7 @@ using PlayEmulatorLauncher.Models;
 namespace PlayEmulatorLauncher.Services;
 
 /// <summary>
-/// Updates PlayPhone.avd\config.ini with 1080P/720P resolution, MaxFPS cap, AMD-tuned CPU/RAM,
+/// Updates PlayPhone.avd\config.ini with 1080P/720P resolution, MaxFPS cap, CPU/RAM,
 /// storage size, and Google Play settings while preserving existing device identity keys.
 /// </summary>
 public static class AvdConfigurator

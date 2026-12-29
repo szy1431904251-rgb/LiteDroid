@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using PlayEmulatorLauncher.Models;
 
@@ -18,6 +20,8 @@ public enum RunState
 /// </summary>
 public sealed class EmulatorRunner
 {
+    private static readonly char[] ForbiddenBatchChars = ['"', '&', '|', '<', '>', '^', '%', ';', '\r', '\n'];
+
     private readonly ConfigManager _cfgMgr;
     private readonly Action<string> _log;
     private readonly Action<RunState, string?> _onStateChanged;
@@ -25,10 +29,16 @@ public sealed class EmulatorRunner
     private readonly object _lock = new();
     private Process? _process;
     private RunState _state = RunState.Stopped;
+    private string? _targetSerial;
 
     public RunState State
     {
         get { lock (_lock) return _state; }
+    }
+
+    public string? TargetSerial
+    {
+        get { lock (_lock) return _targetSerial; }
     }
 
     public EmulatorRunner(ConfigManager cfgMgr, Action<string> log, Action<RunState, string?> onStateChanged)
@@ -40,7 +50,11 @@ public sealed class EmulatorRunner
 
     private void SetState(RunState state, string? error = null)
     {
-        lock (_lock) _state = state;
+        lock (_lock)
+        {
+            _state = state;
+            if (state == RunState.Stopped) _targetSerial = null;
+        }
         _onStateChanged(state, error);
     }
 
@@ -75,8 +89,12 @@ public sealed class EmulatorRunner
             throw;
         }
 
+        var port = AllocateEmulatorPort();
+        var serial = $"emulator-{port}";
+
         var args = new List<string>
         {
+            "-port", port.ToString(),
             "-avd", LauncherPaths.DefaultAvdName,
             "-gpu", cfg.GpuMode,
             "-no-boot-anim",
@@ -112,11 +130,11 @@ public sealed class EmulatorRunner
         {
             _log($"[启动] 正在启动 Google Play 模拟器（{w}x{h} @ {cfg.MaxFps} FPS | 显卡: {cfg.GpuMode} | {cfg.CpuCores}核 / {cfg.RamMb}MB）...");
         }
+        _log($"[启动] 已分配模拟器序列号: {serial}");
 
         var psi = new ProcessStartInfo
         {
             FileName = p.EmulatorPath,
-            Arguments = string.Join(" ", args.Select(QuoteArg)),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -124,6 +142,10 @@ public sealed class EmulatorRunner
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
         p.ApplyEnvironment(psi.Environment);
 
         Process? proc;
@@ -143,11 +165,15 @@ public sealed class EmulatorRunner
             throw new InvalidOperationException("启动模拟器进程失败");
         }
 
-        lock (_lock) _process = proc;
+        lock (_lock)
+        {
+            _process = proc;
+            _targetSerial = serial;
+        }
 
         _ = Task.Run(() => StreamReaderToLog(proc.StandardOutput));
         _ = Task.Run(() => StreamReaderToLog(proc.StandardError));
-        _ = Task.Run(() => SyncRefreshRateAsync(p, cfg.MaxFps));
+        _ = Task.Run(() => SyncRefreshRateAsync(p, serial, cfg.MaxFps));
 
         _ = Task.Run(async () =>
         {
@@ -174,6 +200,7 @@ public sealed class EmulatorRunner
             {
                 wasStopping = _state == RunState.Stopping;
                 _process = null;
+                _targetSerial = null;
             }
 
             if (proc.ExitCode != 0 && !wasStopping)
@@ -195,12 +222,15 @@ public sealed class EmulatorRunner
     public async Task StopAsync()
     {
         Process? proc;
+        string? serial;
         lock (_lock)
         {
             proc = _process;
+            serial = _targetSerial;
             if (_state == RunState.Stopped || proc is null)
             {
                 _state = RunState.Stopped;
+                _targetSerial = null;
                 return;
             }
             _state = RunState.Stopping;
@@ -210,23 +240,29 @@ public sealed class EmulatorRunner
         var p = _cfgMgr.Paths;
         _log("[关闭] 正在通知模拟器保存快照并关机...");
 
-        try
+        if (!string.IsNullOrEmpty(serial))
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-            var psi = new ProcessStartInfo
+            try
             {
-                FileName = p.AdbPath,
-                Arguments = "emu kill",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            p.ApplyEnvironment(psi.Environment);
-            using var adb = Process.Start(psi);
-            if (adb is not null) await adb.WaitForExitAsync(cts.Token);
-        }
-        catch
-        {
-            // Ignore adb timeout and wait briefly before killing.
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                var psi = new ProcessStartInfo
+                {
+                    FileName = p.AdbPath,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                foreach (var arg in BuildAdbArgs(serial, "emu", "kill"))
+                {
+                    psi.ArgumentList.Add(arg);
+                }
+                p.ApplyEnvironment(psi.Environment);
+                using var adb = Process.Start(psi);
+                if (adb is not null) await adb.WaitForExitAsync(cts.Token);
+            }
+            catch
+            {
+                // Ignore adb timeout and wait briefly before killing.
+            }
         }
 
         var deadline = DateTime.UtcNow.AddSeconds(6);
@@ -252,9 +288,21 @@ public sealed class EmulatorRunner
 
     public async Task<string> InstallApkAsync(string apkPath)
     {
-        if (State is not (RunState.Running or RunState.Starting))
+        string? serial;
+        RunState state;
+        lock (_lock)
+        {
+            state = _state;
+            serial = _targetSerial;
+        }
+
+        if (state is not (RunState.Running or RunState.Starting))
         {
             throw new InvalidOperationException("请先点击「启动模拟器」，等手机进入桌面后再安装 APK");
+        }
+        if (string.IsNullOrEmpty(serial))
+        {
+            throw new InvalidOperationException("模拟器尚未就绪，请等手机开机完成后再安装 APK");
         }
 
         if (!File.Exists(apkPath))
@@ -263,12 +311,11 @@ public sealed class EmulatorRunner
         }
 
         var p = _cfgMgr.Paths;
-        _log($"[装软件] 正在安装 APK: {apkPath}");
+        _log($"[装软件] 正在向 {serial} 安装 APK: {apkPath}");
 
         var psi = new ProcessStartInfo
         {
             FileName = p.AdbPath,
-            Arguments = $"install -r \"{apkPath}\"",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -276,6 +323,10 @@ public sealed class EmulatorRunner
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+        foreach (var arg in BuildAdbArgs(serial, "install", "-r", apkPath))
+        {
+            psi.ArgumentList.Add(arg);
+        }
         p.ApplyEnvironment(psi.Environment);
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 ADB 工具");
@@ -302,19 +353,17 @@ public sealed class EmulatorRunner
 
     public Task InstallAehdAsync()
     {
-        var bat = _cfgMgr.Paths.AehdInstallerPath;
-        if (!File.Exists(bat))
-        {
-            throw new FileNotFoundException("未找到 AEHD 驱动包，请先完成「一键安装环境」");
-        }
+        var fullBat = ValidateAehdInstallerPath(_cfgMgr.Paths);
+        var workDir = Path.GetDirectoryName(fullBat)!;
 
-        _log("[驱动] 正在请求管理员权限安装 Google AEHD 硬件加速驱动...");
+        _log($"[驱动] 正在请求管理员权限安装 Google AEHD 硬件加速驱动: {fullBat}");
         return Task.Run(() =>
         {
             var psi = new ProcessStartInfo
             {
                 FileName = "cmd.exe",
-                Arguments = $"/c \"\"{bat}\"\"",
+                Arguments = $"/S /C \"\"{fullBat}\"\"",
+                WorkingDirectory = workDir,
                 UseShellExecute = true,
                 Verb = "runas",
             };
@@ -324,25 +373,138 @@ public sealed class EmulatorRunner
         });
     }
 
-    private async Task SyncRefreshRateAsync(LauncherPaths p, int maxFps)
+    internal static string ValidateAehdInstallerPath(LauncherPaths paths)
+    {
+        var expectedDir = Path.GetFullPath(Path.Combine(paths.SdkDir, "extras", "google", "Android_Emulator_Hypervisor_Driver"));
+        var fullBat = Path.GetFullPath(paths.AehdInstallerPath);
+        var dataDir = Path.GetFullPath(paths.DataDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        if (!string.Equals(Path.GetFileName(fullBat), "silent_install.bat", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("AEHD 安装脚本文件名异常，已拒绝提权执行");
+        }
+
+        var expectedPrefix = expectedDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!fullBat.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("AEHD 安装脚本不在预期的便携 SDK 目录内，已拒绝提权执行");
+        }
+
+        if (fullBat.IndexOfAny(ForbiddenBatchChars) >= 0)
+        {
+            throw new InvalidOperationException("AEHD 安装脚本路径包含不安全的字符，已拒绝提权执行");
+        }
+
+        if (!File.Exists(fullBat))
+        {
+            throw new FileNotFoundException("未找到 AEHD 驱动包，请先完成「一键安装环境」", fullBat);
+        }
+
+        var hasPackageXml = File.Exists(Path.Combine(expectedDir, "package.xml"));
+        var hasInf = File.Exists(Path.Combine(expectedDir, "aehd.inf"));
+        if (!hasPackageXml && !hasInf)
+        {
+            throw new InvalidOperationException("AEHD 驱动目录缺少校验文件（package.xml 或 aehd.inf），已拒绝提权执行");
+        }
+
+        // Reject symlinks/junctions/reparse points on the script and every parent up to DataDir.
+        EnsureNotReparsePoint(fullBat, isDirectory: false);
+        var cur = Path.GetDirectoryName(fullBat);
+        while (!string.IsNullOrEmpty(cur))
+        {
+            EnsureNotReparsePoint(cur, isDirectory: true);
+            var trimmed = cur.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(trimmed, dataDir, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+            var parent = Path.GetDirectoryName(trimmed);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, cur, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+            cur = parent;
+        }
+
+        return fullBat;
+    }
+
+    private static void EnsureNotReparsePoint(string path, bool isDirectory)
+    {
+        var attrs = File.GetAttributes(path);
+        if ((attrs & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new InvalidOperationException($"检测到符号链接或重解析点路径，已拒绝提权执行：{path}");
+        }
+
+        string? linkTarget = isDirectory
+            ? new DirectoryInfo(path).LinkTarget
+            : new FileInfo(path).LinkTarget;
+        if (!string.IsNullOrEmpty(linkTarget))
+        {
+            throw new InvalidOperationException($"检测到符号链接目标，已拒绝提权执行：{path}");
+        }
+    }
+
+    internal static int AllocateEmulatorPort()
+    {
+        for (var port = 5554; port <= 5584; port += 2)
+        {
+            if (IsPortFree(port) && IsPortFree(port + 1))
+            {
+                return port;
+            }
+        }
+        return 5554;
+    }
+
+    private static bool IsPortFree(int port)
+    {
+        TcpListener? listener = null;
+        try
+        {
+            listener = new TcpListener(IPAddress.Loopback, port);
+            listener.Start();
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+        finally
+        {
+            try { listener?.Stop(); } catch { }
+        }
+    }
+
+    internal static IReadOnlyList<string> BuildAdbArgs(string serial, params string[] args)
+    {
+        var result = new string[args.Length + 2];
+        result[0] = "-s";
+        result[1] = serial;
+        Array.Copy(args, 0, result, 2, args.Length);
+        return result;
+    }
+
+    private async Task SyncRefreshRateAsync(LauncherPaths p, string serial, int maxFps)
     {
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-            await RunAdbSilentAsync(p, "wait-for-device", cts.Token);
+            await RunAdbSilentAsync(p, serial, cts.Token, "wait-for-device");
 
             for (var i = 0; i < 20; i++)
             {
                 if (cts.IsCancellationRequested) return;
-                var prop = (await RunAdbSilentAsync(p, "shell getprop sys.boot_completed", cts.Token)).Trim();
+                var prop = (await RunAdbSilentAsync(p, serial, cts.Token, "shell", "getprop", "sys.boot_completed")).Trim();
                 if (prop == "1") break;
                 await Task.Delay(2000, cts.Token);
             }
 
             var fpsStr = $"{maxFps}.0";
-            await RunAdbSilentAsync(p, $"shell settings put system peak_refresh_rate {fpsStr}", cts.Token);
-            await RunAdbSilentAsync(p, $"shell settings put system min_refresh_rate {fpsStr}", cts.Token);
-            _log($"[画面] 已同步帧率上限至 {maxFps} FPS");
+            await RunAdbSilentAsync(p, serial, cts.Token, "shell", "settings", "put", "system", "peak_refresh_rate", fpsStr);
+            await RunAdbSilentAsync(p, serial, cts.Token, "shell", "settings", "put", "system", "min_refresh_rate", fpsStr);
+            _log($"[画面] 已同步 {serial} 帧率上限至 {maxFps} FPS");
         }
         catch
         {
@@ -350,17 +512,20 @@ public sealed class EmulatorRunner
         }
     }
 
-    private static async Task<string> RunAdbSilentAsync(LauncherPaths p, string args, CancellationToken ct)
+    private static async Task<string> RunAdbSilentAsync(LauncherPaths p, string serial, CancellationToken ct, params string[] args)
     {
         var psi = new ProcessStartInfo
         {
             FileName = p.AdbPath,
-            Arguments = args,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        foreach (var arg in BuildAdbArgs(serial, args))
+        {
+            psi.ArgumentList.Add(arg);
+        }
         p.ApplyEnvironment(psi.Environment);
 
         using var proc = Process.Start(psi);
@@ -401,7 +566,4 @@ public sealed class EmulatorRunner
             return "模拟器存储空间不足，可在设置中调大存储空间后重试";
         return string.IsNullOrEmpty(output) ? $"安装失败（退出码 {exitCode}）" : "安装失败：" + output;
     }
-
-    private static string QuoteArg(string arg) =>
-        arg.Contains(' ') ? $"\"{arg}\"" : arg;
 }
