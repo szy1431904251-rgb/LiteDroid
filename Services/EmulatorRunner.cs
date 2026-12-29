@@ -98,6 +98,7 @@ public sealed class EmulatorRunner
             "-avd", LauncherPaths.DefaultAvdName,
             "-gpu", cfg.GpuMode,
             "-no-boot-anim",
+            "-no-metrics",
             "-netdelay", "none",
             "-netspeed", "full",
         };

@@ -23,15 +23,17 @@
 
 ## 3 步上手教程
 
-### 第 1 步：下载并校验 `LiteDroid.exe`
-1. 打开本仓库的 **Releases** 页面，下载最新版的 `LiteDroid.exe` 与 `SHA256SUMS.txt`。
+### 第 1 步：下载并安装 `LiteDroid`
+1. 打开本仓库的 **Releases** 页面，按需下载并校验 `SHA256SUMS.txt`：
+   * **`LiteDroid-Setup.exe`（推荐安装包）**：标准 Windows 安装向导，免管理员权限，可在向导中自由选择安装位置（建议点「Browse...」选 `D:\LiteDroid`），自动创建桌面与开始菜单快捷方式，并支持在系统设置中一键卸载。
+   * **`LiteDroid.exe`（免安装绿色版）**：放到 D 盘新建英文文件夹（如 `D:\LiteDroid\`）直接双击运行。
 2. 可选但推荐：在 PowerShell 中校验 SHA-256 是否与 `SHA256SUMS.txt` 一致：
    ```powershell
+   Get-FileHash .\LiteDroid-Setup.exe -Algorithm SHA256
    Get-FileHash .\LiteDroid.exe -Algorithm SHA256
    Get-Content .\SHA256SUMS.txt
    ```
-3. 在 **D 盘**（或其他剩余空间 > 25GB 的固态硬盘分区）新建一个英文文件夹，例如 `D:\LiteDroid\`，把 `LiteDroid.exe` 放进去。
-4. 双击运行（如果 Windows 弹出“已保护你的电脑”提示，在确认来源与哈希无误后点击 **「更多信息」→「仍要运行」**）。
+3. 运行安装包或直接双击 `LiteDroid.exe`（如果 Windows 弹出“已保护你的电脑”提示，在确认来源与哈希无误后点击 **「更多信息」→「仍要运行」**）。
 
 ### 第 2 步：配置代理并「一键安装环境」
 1. 如当前网络环境无法直连 Google：点左侧 **「网络与代理」**，开启开关并填写本机 HTTP 代理地址（例如 `127.0.0.1:7890`），点 **「测试连通性」** 确认绿灯通过。
@@ -41,6 +43,15 @@
 ### 第 3 步：启动使用
 * 点击 **「启动模拟器」**，等待进入安卓桌面后即可使用 **Google Play 商店** 或拖拽本地 `.apk` 安装应用。
 * 修改 **1080P / 720P** 或 **帧率上限（30/60/90/120 FPS）** 后，回首页点一次 **「冷启动开机」** 立即生效。
+
+---
+
+## 减少偶发卡顿小贴士（AMD 5900X + RX 7800 XT / AI Max 392+）
+
+1. **添加 Windows 安全中心排除项**：打开「Windows 安全中心 → 病毒和威胁防护 → 管理设置 → 排除项」，将整个 `LiteDroidData` 文件夹（或旧版 `AndroidEmulatorData`）加入排除，避免实时扫描反复校验虚拟磁盘镜像引发瞬间卡顿。
+2. **合理分配 CPU 核心数**：在 WHPX / Hyper-V 环境下，**4 核或 6 核（流畅游戏档）** 的调度延迟往往比 8 核更稳、更少偶发微卡顿。
+3. **优先使用稳定加速驱动**：如未开 WSL2 / Hyper-V，可在「维护与日志」安装 Google AEHD 驱动；若已开 Hyper-V / WSL2 / VBS，模拟器会自动走 WHPX。
+4. **帧率上限与显示器对齐**：日常推荐 **60 FPS**；如显示器支持高刷再调至 90 / 120 FPS。首次进游戏时会有着色器编译带来的微卡顿，运行几分钟后通常会明显顺滑。
 
 ---
 

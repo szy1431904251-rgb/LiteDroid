@@ -70,6 +70,25 @@ if %errorlevel% neq 0 (
     echo [警告] 未能复制到根目录，请直接到 dist 文件夹取用 LiteDroid.exe
 )
 
+set "ISCC_BIN="
+if exist "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" (
+    set "ISCC_BIN=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+) else (
+    where ISCC.exe >nul 2>nul
+    if %errorlevel%==0 set "ISCC_BIN=ISCC.exe"
+)
+
+if defined ISCC_BIN (
+    echo.
+    echo [额外] 检测到 Inno Setup，正在生成 Windows 安装包...
+    "%ISCC_BIN%" "%~dp0installer\LiteDroid.iss"
+    if %errorlevel%==0 (
+        echo [完成] 已生成安装包：%~dp0dist\LiteDroid-Setup.exe
+    ) else (
+        echo [警告] 安装包生成失败，仍可直接使用单文件 EXE。
+    )
+)
+
 echo.
 echo [完成] 已生成原生 Windows 桌面单文件程序：
 echo   %~dp0LiteDroid.exe
