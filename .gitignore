@@ -1,7 +1,8 @@
 # Portable runtime data (SDK, JDK, Play system images, AVDs)
 AndroidEmulatorData/
 
-# Local build outputs
+# Local build outputs & temporary compiler cache
 *.exe
 PlayEmulatorLauncher
 dist/
+.build-go/

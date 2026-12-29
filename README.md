@@ -50,7 +50,11 @@
 
 ---
 
-## 本地自行编译（可选）
+## 本地一键编译（克隆仓库后直接运行）
+
+克隆本仓库到 Windows 后，**直接双击根目录的 [`build.bat`](build.bat)** 即可自动在当前目录生成 `PlayEmulatorLauncher.exe`（如果电脑没装 Go，脚本会自动下载便携版 Go 完成编译，无需手动配置环境）。
+
+也可以手动命令行编译：
 
 ```bash
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H windowsgui -s -w" -o PlayEmulatorLauncher.exe .
