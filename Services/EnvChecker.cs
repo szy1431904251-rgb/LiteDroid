@@ -3,9 +3,9 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
-using PlayEmulatorLauncher.Models;
+using LiteDroid.Models;
 
-namespace PlayEmulatorLauncher.Services;
+namespace LiteDroid.Services;
 
 public sealed class EnvStatus
 {
@@ -192,7 +192,7 @@ public static class EnvChecker
                 UseProxy = true,
             };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.1.0");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("LiteDroid/2.1.1");
 
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://dl.google.com/android/repository/repository2-3.xml");
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);

@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using Microsoft.Win32;
 
-namespace PlayEmulatorLauncher;
+namespace LiteDroid;
 
 public partial class App : Application
 {

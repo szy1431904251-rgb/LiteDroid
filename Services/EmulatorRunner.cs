@@ -3,9 +3,9 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using PlayEmulatorLauncher.Models;
+using LiteDroid.Models;
 
-namespace PlayEmulatorLauncher.Services;
+namespace LiteDroid.Services;
 
 public enum RunState
 {

@@ -1,8 +1,8 @@
 using System.IO;
 using System.Text;
-using PlayEmulatorLauncher.Models;
+using LiteDroid.Models;
 
-namespace PlayEmulatorLauncher.Services;
+namespace LiteDroid.Services;
 
 /// <summary>
 /// Updates PlayPhone.avd\config.ini with 1080P/720P resolution, MaxFPS cap, CPU/RAM,

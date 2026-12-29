@@ -1,15 +1,17 @@
 using System.IO;
 using System.Text.Json;
 
-namespace PlayEmulatorLauncher.Models;
+namespace LiteDroid.Models;
 
 /// <summary>
-/// Portable directory layout located under &lt;ExeDir&gt;\AndroidEmulatorData\.
+/// Portable directory layout located under &lt;ExeDir&gt;\LiteDroidData\.
+/// Automatically reuses an existing legacy AndroidEmulatorData\ directory if present.
 /// </summary>
 public sealed class LauncherPaths
 {
     public const string DefaultAvdName = "PlayPhone";
-    public const string DataDirName = "AndroidEmulatorData";
+    public const string DataDirName = "LiteDroidData";
+    public const string LegacyDataDirName = "AndroidEmulatorData";
 
     public string BaseDir { get; }
     public string DataDir { get; }
@@ -22,7 +24,11 @@ public sealed class LauncherPaths
     public LauncherPaths(string baseDir)
     {
         BaseDir = Path.GetFullPath(baseDir);
-        DataDir = Path.Combine(BaseDir, DataDirName);
+        var preferredDir = Path.Combine(BaseDir, DataDirName);
+        var legacyDir = Path.Combine(BaseDir, LegacyDataDirName);
+        DataDir = !Directory.Exists(preferredDir) && Directory.Exists(legacyDir)
+            ? legacyDir
+            : preferredDir;
         ConfigFile = Path.Combine(DataDir, "config.json");
         JdkDir = Path.Combine(DataDir, "jdk");
         SdkDir = Path.Combine(DataDir, "sdk");

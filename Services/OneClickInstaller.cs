@@ -10,9 +10,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using PlayEmulatorLauncher.Models;
+using LiteDroid.Models;
 
-namespace PlayEmulatorLauncher.Services;
+namespace LiteDroid.Services;
 
 public sealed record InstallProgress(bool Active, int Percent, string Stage, string Detail, string? Error = null);
 
@@ -457,7 +457,7 @@ public sealed class OneClickInstaller
         }
 
         var client = new HttpClient(handler) { Timeout = timeout };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LiteDroid/2.1.1");
         return client;
     }
 

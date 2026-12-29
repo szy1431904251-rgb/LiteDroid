@@ -7,10 +7,10 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
-using PlayEmulatorLauncher.Models;
-using PlayEmulatorLauncher.Services;
+using LiteDroid.Models;
+using LiteDroid.Services;
 
-namespace PlayEmulatorLauncher;
+namespace LiteDroid;
 
 public partial class MainWindow : Window
 {
@@ -67,7 +67,7 @@ public partial class MainWindow : Window
         NavDataDirText.Text = _cfgMgr.Paths.DataDir;
         NavDataDirText.ToolTip = _cfgMgr.Paths.DataDir;
 
-        AppendLog("启动器已就绪（原生 Windows 桌面版），数据目录：" + _cfgMgr.Paths.DataDir);
+        AppendLog("LiteDroid 已就绪（原生 Windows 桌面版），数据目录：" + _cfgMgr.Paths.DataDir);
         LoadConfigToUi();
         UpdateUiState();
         _ = RefreshEnvAsync();

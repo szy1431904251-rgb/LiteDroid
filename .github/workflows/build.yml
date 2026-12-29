@@ -1,4 +1,4 @@
-name: Build Windows Launcher EXE
+name: Build LiteDroid Windows EXE
 
 on:
   workflow_dispatch:
@@ -23,12 +23,12 @@ jobs:
 
       - name: Run unit tests
         shell: pwsh
-        run: dotnet test tests/PlayEmulatorLauncher.Tests/PlayEmulatorLauncher.Tests.csproj -c Release
+        run: dotnet test tests/LiteDroid.Tests/LiteDroid.Tests.csproj -c Release
 
       - name: Publish single-file native WPF EXE and generate SHA256SUMS.txt
         shell: pwsh
         run: |
-          dotnet publish PlayEmulatorLauncher.csproj `
+          dotnet publish LiteDroid.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
@@ -36,18 +36,18 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -o dist
-          Copy-Item "dist\PlayEmulatorLauncher.exe" "PlayEmulatorLauncher.exe" -Force
-          $hash = (Get-FileHash -Path "PlayEmulatorLauncher.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          $line = "$hash  PlayEmulatorLauncher.exe`n"
+          Copy-Item "dist\LiteDroid.exe" "LiteDroid.exe" -Force
+          $hash = (Get-FileHash -Path "LiteDroid.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line = "$hash  LiteDroid.exe`n"
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "SHA256SUMS.txt"), $line, [System.Text.UTF8Encoding]::new($false))
           Get-Content "SHA256SUMS.txt"
 
       - name: Upload EXE and checksum artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: PlayEmulatorLauncher-windows-x64
+          name: LiteDroid-windows-x64
           path: |
-            PlayEmulatorLauncher.exe
+            LiteDroid.exe
             SHA256SUMS.txt
 
   publish-release:
@@ -60,13 +60,13 @@ jobs:
       - name: Download release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: PlayEmulatorLauncher-windows-x64
+          name: LiteDroid-windows-x64
           path: release-assets
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
-            release-assets/PlayEmulatorLauncher.exe
+            release-assets/LiteDroid.exe
             release-assets/SHA256SUMS.txt
           generate_release_notes: true

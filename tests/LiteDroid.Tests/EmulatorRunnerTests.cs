@@ -1,8 +1,8 @@
-using PlayEmulatorLauncher.Models;
-using PlayEmulatorLauncher.Services;
+using LiteDroid.Models;
+using LiteDroid.Services;
 using Xunit;
 
-namespace PlayEmulatorLauncher.Tests;
+namespace LiteDroid.Tests;
 
 public sealed class EmulatorRunnerTests
 {

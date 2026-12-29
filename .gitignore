@@ -1,4 +1,5 @@
 # Portable runtime data (SDK, JDK, Play system images, AVDs)
+LiteDroidData/
 AndroidEmulatorData/
 
 # .NET / Visual Studio build outputs

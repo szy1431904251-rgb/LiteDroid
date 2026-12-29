@@ -3,10 +3,10 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
-using PlayEmulatorLauncher.Services;
+using LiteDroid.Services;
 using Xunit;
 
-namespace PlayEmulatorLauncher.Tests;
+namespace LiteDroid.Tests;
 
 public sealed class OneClickInstallerTests
 {

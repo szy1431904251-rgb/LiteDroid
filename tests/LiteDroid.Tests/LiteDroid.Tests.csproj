@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <RootNamespace>PlayEmulatorLauncher.Tests</RootNamespace>
+    <RootNamespace>LiteDroid.Tests</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>

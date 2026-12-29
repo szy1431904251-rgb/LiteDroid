@@ -8,11 +8,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
-    <AssemblyName>PlayEmulatorLauncher</AssemblyName>
-    <RootNamespace>PlayEmulatorLauncher</RootNamespace>
-    <Version>2.1.0</Version>
-    <Authors>AndroidEmulator</Authors>
-    <Description>原生 Windows 11 WinUI 3 风格 Google Play 安卓模拟器启动器</Description>
+    <AssemblyName>LiteDroid</AssemblyName>
+    <RootNamespace>LiteDroid</RootNamespace>
+    <Version>2.1.1</Version>
+    <Authors>LiteDroid Contributors</Authors>
+    <Description>LiteDroid - 原生 Windows 11 轻量便携安卓虚拟设备启动器</Description>
   </PropertyGroup>
 
   <ItemGroup>

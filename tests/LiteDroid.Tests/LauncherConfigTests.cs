@@ -1,7 +1,7 @@
-using PlayEmulatorLauncher.Models;
+using LiteDroid.Models;
 using Xunit;
 
-namespace PlayEmulatorLauncher.Tests;
+namespace LiteDroid.Tests;
 
 public sealed class LauncherConfigTests
 {
@@ -94,6 +94,29 @@ public sealed class LauncherConfigTests
         finally
         {
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LauncherPaths_UsesLiteDroidDataByDefaultAndReusesLegacyDir()
+    {
+        var freshDir = Path.Combine(Path.GetTempPath(), "ld-fresh-" + Guid.NewGuid().ToString("N"));
+        var legacyBaseDir = Path.Combine(Path.GetTempPath(), "ld-legacy-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var freshPaths = new LauncherPaths(freshDir);
+            Assert.Equal(Path.Combine(Path.GetFullPath(freshDir), LauncherPaths.DataDirName), freshPaths.DataDir);
+            Assert.True(Directory.Exists(freshPaths.DataDir));
+
+            var existingLegacy = Path.Combine(legacyBaseDir, LauncherPaths.LegacyDataDirName);
+            Directory.CreateDirectory(existingLegacy);
+            var legacyPaths = new LauncherPaths(legacyBaseDir);
+            Assert.Equal(Path.GetFullPath(existingLegacy), legacyPaths.DataDir);
+        }
+        finally
+        {
+            if (Directory.Exists(freshDir)) Directory.Delete(freshDir, recursive: true);
+            if (Directory.Exists(legacyBaseDir)) Directory.Delete(legacyBaseDir, recursive: true);
         }
     }
 }
