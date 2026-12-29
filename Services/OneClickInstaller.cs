@@ -22,7 +22,6 @@ public sealed record InstallProgress(bool Active, int Percent, string Stage, str
 /// </summary>
 public sealed class OneClickInstaller
 {
-    private sealed record EffectiveProxy(bool Enabled, string Host, int Port, string FullUrl, string Source);
 
     private sealed class DownloadMeta
     {
@@ -110,7 +109,7 @@ public sealed class OneClickInstaller
         Directory.CreateDirectory(p.SdkDir);
         Directory.CreateDirectory(p.AvdHome);
 
-        var effProxy = await ResolveEffectiveProxyAsync(cfg, ct);
+        var effProxy = await ProxyResolver.ResolveAsync(cfg, ct);
         switch (effProxy.Source)
         {
             case "system":
@@ -379,77 +378,13 @@ public sealed class OneClickInstaller
             $"下载 {label} 失败（若网络超时，请检查代理节点是否畅通后重试，或在「维护与日志」查看详情）");
     }
 
-    private static async Task<EffectiveProxy> ResolveEffectiveProxyAsync(LauncherConfig cfg, CancellationToken ct)
-    {
-        if (cfg.ProxyEnabled)
-        {
-            if (!LauncherConfig.TryParseProxy(cfg.ProxyAddress, out var host, out var port, out var fullUrl, out var err))
-            {
-                throw new InvalidOperationException(err);
-            }
-            return new EffectiveProxy(true, host, port, fullUrl, "manual");
-        }
-
-        try
-        {
-            var target = new Uri("https://dl.google.com/");
-            var defaultProxy = HttpClient.DefaultProxy;
-            if (!defaultProxy.IsBypassed(target))
-            {
-                var proxyUri = defaultProxy.GetProxy(target);
-                if (proxyUri is not null &&
-                    !string.Equals(proxyUri.Host, target.Host, StringComparison.OrdinalIgnoreCase) &&
-                    proxyUri.Port > 0 &&
-                    await IsProxyReachableAsync(proxyUri.Host, proxyUri.Port, TimeSpan.FromMilliseconds(1500), ct))
-                {
-                    return new EffectiveProxy(
-                        true,
-                        proxyUri.Host,
-                        proxyUri.Port,
-                        $"http://{proxyUri.Host}:{proxyUri.Port}",
-                        "system");
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            // Ignore system proxy inspection errors and fall back to direct connection.
-        }
-
-        return new EffectiveProxy(false, string.Empty, 0, string.Empty, string.Empty);
-    }
-
-    private static async Task<bool> IsProxyReachableAsync(string host, int port, TimeSpan timeout, CancellationToken ct)
-    {
-        try
-        {
-            using var tcp = new TcpClient();
-            using var tcpCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            tcpCts.CancelAfter(timeout);
-            await tcp.ConnectAsync(host, port, tcpCts.Token);
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private static HttpClient CreateHttpClient(EffectiveProxy effProxy, TimeSpan timeout)
     {
         var handler = new SocketsHttpHandler
         {
             ConnectTimeout = TimeSpan.FromSeconds(20),
             ResponseDrainTimeout = TimeSpan.FromSeconds(10),
-            UseProxy = true,
+            UseProxy = effProxy.Enabled,
         };
         if (effProxy.Enabled)
         {

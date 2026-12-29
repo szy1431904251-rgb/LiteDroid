@@ -167,7 +167,6 @@ public static class EnvChecker
             return new ProxyTestResult { Ok = false, Message = parseError };
         }
 
-        var sw = Stopwatch.StartNew();
         try
         {
             using var tcp = new TcpClient();
@@ -184,12 +183,21 @@ public static class EnvChecker
             };
         }
 
+        return await TestHttpAsync(fullUrl, ct);
+    }
+
+    public static Task<ProxyTestResult> TestDirectAsync(CancellationToken ct = default) => TestHttpAsync(null, ct);
+
+    private static async Task<ProxyTestResult> TestHttpAsync(string? fullUrl, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        var route = fullUrl == null ? "直连 / TUN" : "代理";
         try
         {
             var handler = new HttpClientHandler
             {
-                Proxy = new WebProxy(fullUrl),
-                UseProxy = true,
+                Proxy = fullUrl == null ? null : new WebProxy(fullUrl),
+                UseProxy = fullUrl != null,
             };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("LiteDroid/2.2.1");
@@ -204,7 +212,7 @@ public static class EnvChecker
                 {
                     Ok = true,
                     LatencyMs = sw.ElapsedMilliseconds,
-                    Message = $"代理正常！访问 Google 成功（延迟 {sw.ElapsedMilliseconds} ms）",
+                    Message = $"{route}正常！访问 Google 成功（延迟 {sw.ElapsedMilliseconds} ms）",
                 };
             }
 
@@ -212,7 +220,7 @@ public static class EnvChecker
             {
                 Ok = false,
                 LatencyMs = sw.ElapsedMilliseconds,
-                Message = $"代理返回状态码 {(int)resp.StatusCode}，请检查代理节点是否可用",
+                Message = $"{route}返回状态码 {(int)resp.StatusCode}",
             };
         }
         catch (Exception ex)
@@ -222,7 +230,7 @@ public static class EnvChecker
             {
                 Ok = false,
                 LatencyMs = sw.ElapsedMilliseconds,
-                Message = $"代理端口已连通，但访问 Google 失败：{ex.Message}",
+                Message = $"{route}访问 Google 失败：{ex.Message}",
             };
         }
     }

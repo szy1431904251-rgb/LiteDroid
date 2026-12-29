@@ -131,7 +131,22 @@ public sealed class LauncherConfig
     /// <summary>host, angle_indirect, or swiftshader_indirect</summary>
     public string GpuMode { get; set; } = "host";
 
-    public bool ProxyEnabled { get; set; } = false;
+    private string? _proxyMode;
+    private bool _legacyEnabled;
+    public bool ProxyEnabled
+    {
+        get => ProxyMode != "off";
+        set => _legacyEnabled = value;
+    }
+    public string ProxyMode
+    {
+        get => _proxyMode ?? (_legacyEnabled ? "manual" : "off");
+        set => _proxyMode = value?.Trim().ToLowerInvariant() switch
+        {
+            "system" => "system", "manual" => "manual", _ => "off"
+        };
+    }
+    public bool AutoToolbar { get; set; } = true;
     public string ProxyAddress { get; set; } = "127.0.0.1:7890";
 
     public string SystemImagePackage => $"system-images;android-{ApiLevel};google_apis_playstore;x86_64";
@@ -217,7 +232,9 @@ public sealed class LauncherConfig
         Orientation = Orientation,
         MaxFps = MaxFps,
         GpuMode = GpuMode,
-        ProxyEnabled = ProxyEnabled,
+        _proxyMode = _proxyMode,
+        _legacyEnabled = _legacyEnabled,
+        AutoToolbar = AutoToolbar,
         ProxyAddress = ProxyAddress,
     };
 
@@ -240,15 +257,15 @@ public sealed class LauncherConfig
             s = "http://" + s;
         }
 
-        if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host) || uri.Port <= 0 || uri.IsDefaultPort && !s.Contains($":{uri.Port}", StringComparison.Ordinal))
+        if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || uri.Scheme != "http" || uri.UserInfo.Length > 0 || uri.HostNameType == UriHostNameType.Basic || string.IsNullOrEmpty(uri.Host) || uri.Port <= 0 || uri.IsDefaultPort && !s.Contains($":{uri.Port}", StringComparison.Ordinal))
         {
             error = "代理地址需要包含 IP 和端口，例如 127.0.0.1:7890";
             return false;
         }
 
-        host = uri.Host;
+        host = uri.IdnHost;
         port = uri.Port;
-        fullUrl = $"http://{host}:{port}";
+        fullUrl = $"http://{uri.Host}:{port}";
         return true;
     }
 }

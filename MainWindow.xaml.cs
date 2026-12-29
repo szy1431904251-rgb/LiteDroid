@@ -60,6 +60,7 @@ public partial class MainWindow : Window
             (state, err) => Dispatcher.Invoke(() =>
             {
                 _runState = state;
+                UpdateToolbar();
                 _lastError = err;
                 UpdateUiState();
             }));
@@ -138,8 +139,8 @@ public partial class MainWindow : Window
             SelectComboByTag(StorageCombo, cfg.StorageGb.ToString());
             SelectComboByTag(ApiLevelCombo, cfg.ApiLevel.ToString());
 
-            HomeProxyCheck.IsChecked = cfg.ProxyEnabled;
-            ProxyEnabledCheck.IsChecked = cfg.ProxyEnabled;
+            SyncModes(cfg);
+            AutoToolbar.IsChecked = cfg.AutoToolbar;
             ProxyAddressBox.Text = cfg.ProxyAddress;
         }
         finally
@@ -266,9 +267,12 @@ public partial class MainWindow : Window
         }
 
         // Proxy hint
-        HomeProxyDesc.Text = cfg.ProxyEnabled
-            ? $"已开启 · 当前代理地址 {cfg.ProxyAddress}"
-            : "未开启 · 如网络环境无法直连 Google 下载镜像或使用 Play 商店，可开启本机 HTTP 代理";
+        HomeProxyDesc.Text = cfg.ProxyMode switch
+        {
+            "system" => "跟随主机代理 · 无可用 HTTP 代理时使用默认路由",
+            "manual" => "手动代理 · " + cfg.ProxyAddress,
+            _ => "关闭 · 使用默认路由"
+        };
 
         BtnColdBoot.IsEnabled = _env.AllReady && _runState == RunState.Stopped;
     }
@@ -311,6 +315,7 @@ public partial class MainWindow : Window
         PageHome.Visibility = NavHome.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PagePerf.Visibility = NavPerf.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageProxy.Visibility = NavProxy.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (NavProxy.IsChecked == true) _ = RefreshHostAsync();
         PageTools.Visibility = NavTools.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -402,69 +407,108 @@ public partial class MainWindow : Window
     }
 
     // ==================== Proxy ====================
-    private void HomeProxyCheck_Click(object sender, RoutedEventArgs e)
+    private ToolbarWindow? _toolbar;
+
+    private void Toolbar_Click(object sender, RoutedEventArgs e)
     {
-        var enabled = HomeProxyCheck.IsChecked == true;
         var cfg = _cfgMgr.Get();
-        cfg.ProxyEnabled = enabled;
+        cfg.AutoToolbar = AutoToolbar.IsChecked == true;
         _cfgMgr.Save(cfg);
-        _suppressUiEvents = true;
-        ProxyEnabledCheck.IsChecked = enabled;
-        _suppressUiEvents = false;
-        UpdateUiState();
-        ShowToast(enabled ? "已开启本机代理" : "已关闭本机代理");
+        UpdateToolbar();
     }
 
-    private void ProxyEnabledCheck_Click(object sender, RoutedEventArgs e)
+    private void UpdateToolbar()
     {
-        var enabled = ProxyEnabledCheck.IsChecked == true;
-        var cfg = _cfgMgr.Get();
-        cfg.ProxyEnabled = enabled;
-        _cfgMgr.Save(cfg);
-        _suppressUiEvents = true;
-        HomeProxyCheck.IsChecked = enabled;
-        _suppressUiEvents = false;
-        UpdateUiState();
-        ShowToast(enabled ? "已开启本机代理" : "已关闭本机代理");
+        if (_runState == RunState.Running && _cfgMgr.Get().AutoToolbar)
+        {
+            if (_toolbar != null) return;
+            _toolbar = new ToolbarWindow(_runner, ShowToast);
+            _toolbar.Closed += (_, _) => _toolbar = null;
+            _toolbar.Start();
+        }
+        else _toolbar?.Close();
     }
 
-    private void BtnSaveProxy_Click(object sender, RoutedEventArgs e)
+    protected override void OnClosed(EventArgs e)
+    {
+        _toolbar?.Close();
+        base.OnClosed(e);
+    }
+
+    private void SyncModes(LauncherConfig cfg)
+    {
+        foreach (var option in new[] { HomeOff, HomeSystem, HomeManual, NetOff, NetSystem, NetManual })
+            option.IsChecked = (string)option.Tag == cfg.ProxyMode;
+    }
+
+    private async Task<EffectiveProxy> RefreshHostAsync()
+    {
+        HostStatus.Text = "正在检测主机代理…";
+        var proxy = await ProxyResolver.ResolveAsync(new LauncherConfig { ProxyMode = "system" });
+        HostStatus.Text = proxy.Enabled ? "主机代理 · " + proxy.FullUrl : "未检测到可用 HTTP 代理 · 直连 / TUN";
+        return proxy;
+    }
+
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshHostAsync();
+        if (_cfgMgr.Get().ProxyMode == "system") await ApplyLiveAsync();
+    }
+
+    private async Task ApplyLiveAsync()
+    {
+        if (_runner.State != RunState.Running) return;
+        try
+        {
+            await _runner.ApplyProxyLiveAsync();
+            ShowToast("安卓代理已同步，少数不读取系统代理的应用可冷启动一次");
+        }
+        catch (Exception ex) { ShowToast("代理同步失败：" + ex.Message); }
+    }
+
+    private async void SetProxyMode(string mode, string? address = null)
     {
         var cfg = _cfgMgr.Get();
-        cfg.ProxyAddress = ProxyAddressBox.Text.Trim();
+        if (address != null) cfg.ProxyAddress = address.Trim();
+        cfg.ProxyMode = mode;
+        if (mode == "manual" && !LauncherConfig.TryParseProxy(cfg.ProxyAddress, out _, out _, out _, out var error))
+        {
+            SyncModes(_cfgMgr.Get());
+            ShowToast(error);
+            return;
+        }
         _cfgMgr.Save(cfg);
+        SyncModes(cfg);
         UpdateUiState();
-        ShowToast("代理地址已保存");
+        ShowToast("代理设置已保存");
+        if (mode == "system") _ = RefreshHostAsync();
+        await ApplyLiveAsync();
     }
+
+    private void Mode_Click(object sender, RoutedEventArgs e) => SetProxyMode((string)((RadioButton)sender).Tag);
+
+    private void BtnSaveProxy_Click(object sender, RoutedEventArgs e) => SetProxyMode("manual", ProxyAddressBox.Text);
 
     private void ProxyPreset_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string addr)
-        {
-            ProxyAddressBox.Text = addr;
-            var cfg = _cfgMgr.Get();
-            cfg.ProxyAddress = addr;
-            cfg.ProxyEnabled = true;
-            _cfgMgr.Save(cfg);
-            _suppressUiEvents = true;
-            HomeProxyCheck.IsChecked = true;
-            ProxyEnabledCheck.IsChecked = true;
-            _suppressUiEvents = false;
-            UpdateUiState();
-            ShowToast("已填入并开启代理 " + addr);
-        }
+        ProxyAddressBox.Text = (string)((Button)sender).Tag;
+        SetProxyMode("manual", ProxyAddressBox.Text);
     }
 
     private async void BtnTestProxy_Click(object sender, RoutedEventArgs e)
     {
         var addr = ProxyAddressBox.Text.Trim();
         ProxyResultBar.Visibility = Visibility.Visible;
-        ApplyInfoBar(ProxyResultBar, ProxyResultText, "AppInfoBgBrush", "AppInfoFgBrush", "正在测试代理并尝试连接 Google...");
+        ApplyInfoBar(ProxyResultBar, ProxyResultText, "AppInfoBgBrush", "AppInfoFgBrush", "正在测试网络连通性…");
         BtnTestProxy.IsEnabled = false;
 
         try
         {
-            var res = await EnvChecker.TestProxyAsync(addr);
+            var mode = _cfgMgr.Get().ProxyMode;
+            var proxy = mode == "system" ? await RefreshHostAsync() : null;
+            var res = mode == "manual" ? await EnvChecker.TestProxyAsync(addr)
+                : proxy?.Enabled == true ? await EnvChecker.TestProxyAsync(proxy.FullUrl)
+                : await EnvChecker.TestDirectAsync();
             if (res.Ok)
             {
                 ApplyInfoBar(ProxyResultBar, ProxyResultText, "AppSuccessBgBrush", "AppSuccessFgBrush", res.Message);

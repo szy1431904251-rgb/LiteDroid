@@ -22,6 +22,8 @@
     <Compile Include="..\..\Models\LauncherConfig.cs" Link="Models\LauncherConfig.cs" />
     <Compile Include="..\..\Services\AvdConfigurator.cs" Link="Services\AvdConfigurator.cs" />
     <Compile Include="..\..\Services\OneClickInstaller.cs" Link="Services\OneClickInstaller.cs" />
+    <Compile Include="../../Services/ProxyResolver.cs" />
+    <Compile Include="../../Services/WindowTracker.cs" />
     <Compile Include="..\..\Services\EmulatorRunner.cs" Link="Services\EmulatorRunner.cs" />
   </ItemGroup>
 

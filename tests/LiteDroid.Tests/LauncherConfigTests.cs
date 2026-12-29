@@ -119,4 +119,27 @@ public sealed class LauncherConfigTests
             if (Directory.Exists(legacyBaseDir)) Directory.Delete(legacyBaseDir, recursive: true);
         }
     }
+    [Theory]
+    [InlineData("""{"proxyEnabled":true}""", "manual")]
+    [InlineData("""{"proxyEnabled":false}""", "off")]
+    [InlineData("""{"proxyMode":" SYSTEM ","proxyEnabled":false}""", "system")]
+    [InlineData("""{"proxyEnabled":true,"proxyMode":"unknown"}""", "off")]
+    [InlineData("""{"proxyMode":" Manual "}""", "manual")]
+    public void MigratesAndPersistsProxyMode(string json, string expected)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = new LauncherPaths(root.FullName).ConfigFile;
+            File.WriteAllText(path, json);
+            var manager = new ConfigManager(root.FullName);
+            var cfg = manager.Get();
+            Assert.Equal(expected, cfg.ProxyMode);
+            manager.Save(cfg);
+            using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            Assert.Equal(expected, saved.RootElement.GetProperty("proxyMode").GetString());
+            Assert.Equal(expected != "off", saved.RootElement.GetProperty("proxyEnabled").GetBoolean());
+        }
+        finally { root.Delete(true); }
+    }
 }

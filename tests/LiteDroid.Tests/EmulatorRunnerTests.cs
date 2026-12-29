@@ -113,4 +113,28 @@ public sealed class EmulatorRunnerTests
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }
+    [Theory]
+    [InlineData("app.APK", "install")]
+    [InlineData("my photo.JPG", "/sdcard/Pictures/")]
+    [InlineData("clip.mp4", "/sdcard/Pictures/")]
+    [InlineData("image.jpg.zip", "/sdcard/Download/")]
+    public void RoutesFiles(string file, string folder) =>
+        Assert.Equal(folder, EmulatorRunner.Destination(file));
+
+    [Theory]
+    [InlineData("1\r\n", 0)]
+    [InlineData("0", 1)]
+    [InlineData("3", 0)]
+    public void TogglesOrientation(string value, int next) =>
+        Assert.Equal(next, EmulatorRunner.NextRotation(value));
+
+    [Fact]
+    public void QuotesRemoteShellText()
+    {
+        var argument = EmulatorRunner.InputArgument("a b'&$");
+        Assert.Equal("'a%sb'\\''&$'", argument);
+        Assert.Equal(["-s", "emulator-5558", "shell", "input", "text", argument],
+            EmulatorRunner.BuildAdbArgs("emulator-5558", "shell", "input", "text", argument));
+        Assert.Throws<ArgumentException>(() => EmulatorRunner.InputArgument("换行\n"));
+    }
 }

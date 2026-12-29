@@ -326,21 +326,16 @@
                         <TextBlock Text="常用快捷项" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="2,18,0,8" />
 
                         <Border Style="{StaticResource CardBorderStyle}">
-                            <DockPanel>
-                                <CheckBox x:Name="HomeProxyCheck"
-                                          DockPanel.Dock="Right"
-                                          Content="开启"
-                                          VerticalAlignment="Center"
-                                          Click="HomeProxyCheck_Click" />
-                                <StackPanel Margin="0,0,16,0">
-                                    <TextBlock Text="本机代理（SDK 下载与联网）" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock x:Name="HomeProxyDesc"
-                                               Text="未开启 · 如网络环境无法直连 Google 下载镜像或使用 Play 商店，可开启本机 HTTP 代理"
-                                               FontSize="12"
-                                               Margin="0,2,0,0"
-                                               Foreground="{DynamicResource AppTextSecondaryBrush}" />
-                                </StackPanel>
-                            </DockPanel>
+                            <StackPanel>
+                                <TextBlock Text="组件下载与模拟器网络" FontSize="14" FontWeight="Medium" />
+                                <WrapPanel Margin="0,8,0,6">
+                                    <RadioButton x:Name="HomeOff" GroupName="HomeMode" Style="{StaticResource SegButtonStyle}" Tag="off" Content="关闭" Click="Mode_Click" />
+                                    <RadioButton x:Name="HomeSystem" GroupName="HomeMode" Style="{StaticResource SegButtonStyle}" Tag="system" Content="跟随主机代理" Click="Mode_Click" />
+                                    <RadioButton x:Name="HomeManual" GroupName="HomeMode" Style="{StaticResource SegButtonStyle}" Tag="manual" Content="手动代理" Click="Mode_Click" />
+                                </WrapPanel>
+                                <TextBlock x:Name="HomeProxyDesc" Foreground="{DynamicResource AppTextSecondaryBrush}" />
+                                <CheckBox x:Name="AutoToolbar" Content="模拟器启动时自动显示悬浮工具栏" Margin="0,10,0,0" Click="Toolbar_Click" />
+                            </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource CardBorderStyle}">
@@ -348,7 +343,7 @@
                                 <Button x:Name="BtnColdBoot" DockPanel.Dock="Right" Content="冷启动开机" Padding="14,6" VerticalAlignment="Center" Click="BtnColdBoot_Click" />
                                 <StackPanel Margin="0,0,16,0">
                                     <TextBlock Text="冷启动修复" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock Text="修改分辨率、帧率或代理后，或遇到黑屏/卡死时点这里重新开机生效"
+                                    <TextBlock Text="修改分辨率或帧率后，或遇到黑屏/卡死时点这里重新开机生效"
                                                FontSize="12"
                                                Margin="0,2,0,0"
                                                Foreground="{DynamicResource AppTextSecondaryBrush}" />
@@ -483,21 +478,23 @@
                         <TextBlock Text="网络与代理" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
 
                         <Border Style="{StaticResource CardBorderStyle}">
-                            <DockPanel>
-                                <CheckBox x:Name="ProxyEnabledCheck" DockPanel.Dock="Right" Content="开启" VerticalAlignment="Center" Click="ProxyEnabledCheck_Click" />
-                                <StackPanel Margin="0,0,16,0">
-                                    <TextBlock Text="启用本机 HTTP 代理" FontSize="14" FontWeight="Medium" />
-                                    <TextBlock Text="开启后，下载 Android 组件及模拟器网络流量将通过此本机 HTTP 代理转发"
-                                               FontSize="12"
-                                               Margin="0,2,0,0"
-                                               Foreground="{DynamicResource AppTextSecondaryBrush}" />
-                                </StackPanel>
-                            </DockPanel>
+                            <StackPanel>
+                                <TextBlock Text="组件下载与模拟器网络" FontSize="14" FontWeight="Medium" />
+                                <WrapPanel Margin="0,8,0,6">
+                                    <RadioButton x:Name="NetOff" GroupName="NetMode" Style="{StaticResource SegButtonStyle}" Tag="off" Content="关闭" Click="Mode_Click" />
+                                    <RadioButton x:Name="NetSystem" GroupName="NetMode" Style="{StaticResource SegButtonStyle}" Tag="system" Content="跟随主机代理" Click="Mode_Click" />
+                                    <RadioButton x:Name="NetManual" GroupName="NetMode" Style="{StaticResource SegButtonStyle}" Tag="manual" Content="手动代理" Click="Mode_Click" />
+                                </WrapPanel>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="刷新检测" Click="Refresh_Click" Padding="10,4" />
+                                    <TextBlock x:Name="HostStatus" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                </DockPanel>
+                            </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource CardBorderStyle}">
                             <StackPanel>
-                                <TextBlock Text="本机代理地址（IP:端口）" FontSize="14" FontWeight="Medium" Margin="0,0,0,8" />
+                                <TextBlock Text="手动代理地址（主机:端口）" FontSize="14" FontWeight="Medium" Margin="0,0,0,8" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -522,7 +519,7 @@
                         </Border>
 
                         <Border CornerRadius="8" Padding="14,10" Margin="0,4,0,0" Background="{DynamicResource AppWarnBgBrush}">
-                            <TextBlock Text="小贴士：使用本机 HTTP 代理时，请确认代理服务正在运行并监听对应本地端口；修改代理设置后建议使用「冷启动开机」使模拟器网络配置生效。"
+                            <TextBlock Text="小贴士：使用本机 HTTP 代理时，请确认代理服务正在运行并监听对应本地端口；保存地址会切换至手动代理。系统代理实时同步，少数应用需冷启动。"
                                        FontSize="12.5"
                                        TextWrapping="Wrap"
                                        Foreground="{DynamicResource AppWarnFgBrush}" />

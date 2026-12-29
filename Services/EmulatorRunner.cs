@@ -58,11 +58,11 @@ public sealed class EmulatorRunner
         _onStateChanged(state, error);
     }
 
-    public Task StartAsync(bool coldBoot, bool wipeData)
+    public async Task StartAsync(bool coldBoot, bool wipeData)
     {
         lock (_lock)
         {
-            if (_state is RunState.Running or RunState.Starting)
+            if (_state != RunState.Stopped)
             {
                 throw new InvalidOperationException("模拟器已经在运行中了");
             }
@@ -89,7 +89,21 @@ public sealed class EmulatorRunner
             throw;
         }
 
-        var port = AllocateEmulatorPort();
+        EffectiveProxy proxy;
+        try { proxy = await ProxyResolver.ResolveAsync(cfg); }
+        catch (Exception ex)
+        {
+            SetState(RunState.Stopped, ex.Message);
+            throw;
+        }
+        if (State != RunState.Starting) return;
+        int port;
+        try { port = AllocateEmulatorPort(); }
+        catch (Exception ex)
+        {
+            SetState(RunState.Stopped, ex.Message);
+            throw;
+        }
         var serial = $"emulator-{port}";
 
         var args = new List<string>
@@ -103,17 +117,14 @@ public sealed class EmulatorRunner
             "-netspeed", "full",
         };
 
-        if (cfg.ProxyEnabled)
+        if (proxy.Enabled)
         {
-            if (!LauncherConfig.TryParseProxy(cfg.ProxyAddress, out _, out _, out var fullUrl, out var err))
-            {
-                SetState(RunState.Stopped, err);
-                throw new InvalidOperationException(err);
-            }
             args.Add("-http-proxy");
-            args.Add(fullUrl);
-            _log($"[启动] 已启用代理转发: {fullUrl}");
+            args.Add(proxy.FullUrl);
+            var mode = proxy.Source == "system" ? "跟随主机代理" : "手动代理";
+            _log($"[启动] {mode} {proxy.FullUrl} · 安卓 {proxy.Guest}");
         }
+        else _log("[启动] 使用主机默认路由");
 
         var (w, h, _) = cfg.GetDimensions();
         if (wipeData)
@@ -148,6 +159,8 @@ public sealed class EmulatorRunner
             psi.ArgumentList.Add(arg);
         }
         p.ApplyEnvironment(psi.Environment);
+        psi.Environment.Remove("http_proxy");
+        psi.Environment.Remove("HTTP_PROXY");
 
         Process? proc;
         try
@@ -174,7 +187,7 @@ public sealed class EmulatorRunner
 
         _ = Task.Run(() => StreamReaderToLog(proc.StandardOutput));
         _ = Task.Run(() => StreamReaderToLog(proc.StandardError));
-        _ = Task.Run(() => SyncRefreshRateAsync(p, serial, cfg.MaxFps));
+        _ = Task.Run(() => SyncRefreshRateAsync(p, serial, cfg.MaxFps, proc));
 
         _ = Task.Run(async () =>
         {
@@ -216,8 +229,6 @@ public sealed class EmulatorRunner
                 SetState(RunState.Stopped, null);
             }
         });
-
-        return Task.CompletedTask;
     }
 
     public async Task StopAsync()
@@ -331,8 +342,9 @@ public sealed class EmulatorRunner
         p.ApplyEnvironment(psi.Environment);
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 ADB 工具");
+        var errors = proc.StandardError.ReadToEndAsync();
         var stdout = await proc.StandardOutput.ReadToEndAsync();
-        var stderr = await proc.StandardError.ReadToEndAsync();
+        var stderr = await errors;
         await proc.WaitForExitAsync();
 
         var text = $"{stdout}\n{stderr}".Trim();
@@ -456,7 +468,7 @@ public sealed class EmulatorRunner
                 return port;
             }
         }
-        return 5554;
+        throw new InvalidOperationException("没有空闲的模拟器端口");
     }
 
     private static bool IsPortFree(int port)
@@ -480,6 +492,7 @@ public sealed class EmulatorRunner
 
     internal static IReadOnlyList<string> BuildAdbArgs(string serial, params string[] args)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serial);
         var result = new string[args.Length + 2];
         result[0] = "-s";
         result[1] = serial;
@@ -487,14 +500,14 @@ public sealed class EmulatorRunner
         return result;
     }
 
-    private async Task SyncRefreshRateAsync(LauncherPaths p, string serial, int maxFps)
+    private async Task SyncRefreshRateAsync(LauncherPaths p, string serial, int maxFps, Process owner)
     {
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             await RunAdbSilentAsync(p, serial, cts.Token, "wait-for-device");
 
-            for (var i = 0; i < 20; i++)
+            while (!owner.HasExited)
             {
                 if (cts.IsCancellationRequested) return;
                 var prop = (await RunAdbSilentAsync(p, serial, cts.Token, "shell", "getprop", "sys.boot_completed")).Trim();
@@ -502,6 +515,9 @@ public sealed class EmulatorRunner
                 await Task.Delay(2000, cts.Token);
             }
 
+            if (owner.HasExited) return;
+            try { await ApplyProxyLiveAsync(); }
+            catch (Exception ex) { _log("[代理] 同步失败 " + ex.Message); }
             var fpsStr = $"{maxFps}.0";
             await RunAdbSilentAsync(p, serial, cts.Token, "shell", "settings", "put", "system", "peak_refresh_rate", fpsStr);
             await RunAdbSilentAsync(p, serial, cts.Token, "shell", "settings", "put", "system", "min_refresh_rate", fpsStr);
@@ -513,7 +529,118 @@ public sealed class EmulatorRunner
         }
     }
 
-    private static async Task<string> RunAdbSilentAsync(LauncherPaths p, string serial, CancellationToken ct, params string[] args)
+    private readonly SemaphoreSlim _proxyLock = new(1);
+
+    public async Task ApplyProxyLiveAsync()
+    {
+        var serial = CurrentSerial();
+        await _proxyLock.WaitAsync();
+        try
+        {
+            var proxy = await ProxyResolver.ResolveAsync(_cfgMgr.Get());
+            if (serial != TargetSerial) return;
+            await CommandAsync(serial, "shell", "settings", "put", "global", "http_proxy", proxy.Guest);
+            _log($"[代理] {serial} 已同步安卓代理 {proxy.Guest}");
+        }
+        finally { _proxyLock.Release(); }
+    }
+
+    internal nint FindWindow()
+    {
+        Process? launcher;
+        lock (_lock) launcher = _process;
+        return launcher == null ? 0 : WindowTracker.Find(launcher);
+    }
+
+    internal bool Pin(nint window, bool enabled) =>
+        window != 0 && window == FindWindow() && WindowTracker.Pin(window, enabled);
+
+    private string CurrentSerial() => TargetSerial ?? throw new InvalidOperationException("模拟器未运行");
+
+    private async Task<string> CommandAsync(string serial, params string[] args)
+    {
+        if (serial != CurrentSerial()) throw new InvalidOperationException("模拟器实例已变更");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        return await RunAdbSilentAsync(_cfgMgr.Paths, serial, timeout.Token, args);
+    }
+
+    internal static int NextRotation(string rotation) => rotation.Trim() is "1" or "3" ? 0 : 1;
+
+    internal static string Destination(string file) => Path.GetExtension(file).ToLowerInvariant() switch
+    {
+        ".apk" => "install",
+        ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".heic" or ".bmp" or ".avif" or
+        ".mp4" or ".mov" or ".avi" or ".mkv" or ".webm" or ".3gp" or ".m4v" => "/sdcard/Pictures/",
+        _ => "/sdcard/Download/"
+    };
+
+    public async Task<string> SendFileAsync(string file)
+    {
+        var serial = CurrentSerial();
+        var folder = Destination(file);
+        if (folder == "install") return await InstallApkAsync(file);
+        var path = folder + Path.GetFileName(file);
+        await CommandAsync(serial, "push", file, path);
+        if (folder == "/sdcard/Pictures/")
+            await CommandAsync(serial, "shell", "am", "broadcast", "-a",
+                "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + folder + Uri.EscapeDataString(Path.GetFileName(file)));
+        return "已发送到 " + path;
+    }
+
+    internal static string InputArgument(string text)
+    {
+        if (text.Length is 0 or > 500 || text.Any(c => c < 32 || c > 126) || text.Contains("%s"))
+            throw new ArgumentException("仅支持 1–500 个可打印 ASCII 字符，不支持换行或 %s");
+        return "'" + text.Replace("'", "'\\''").Replace(" ", "%s") + "'";
+    }
+
+    public async Task ShortcutAsync(string action, string text = "")
+    {
+        var serial = CurrentSerial();
+        switch (action)
+        {
+            case "rotate":
+                var current = await CommandAsync(serial, "shell", "settings", "get", "system", "user_rotation");
+                await CommandAsync(serial, "shell", "settings", "put", "system", "accelerometer_rotation", "0");
+                await CommandAsync(serial, "shell", "settings", "put", "system", "user_rotation", NextRotation(current).ToString());
+                break;
+            case "paste":
+                await CommandAsync(serial, "shell", "input", "text", InputArgument(text));
+                break;
+            case "store":
+                await CommandAsync(serial, "shell", "monkey", "-p", "com.android.vending", "1");
+                break;
+            case "settings":
+                await CommandAsync(serial, "shell", "am", "start", "-a", "android.settings.SETTINGS");
+                break;
+            case "clear":
+                await CommandAsync(serial, "shell", "am", "kill-all");
+                break;
+            case "BACK" or "HOME" or "APP_SWITCH" or "VOLUME_UP" or "VOLUME_DOWN" or "POWER":
+                await CommandAsync(serial, "shell", "input", "keyevent", "KEYCODE_" + action);
+                break;
+            default: throw new ArgumentException(nameof(action));
+        }
+    }
+
+    public async Task<string> ScreenshotAsync()
+    {
+        var dir = Path.Combine(_cfgMgr.Paths.DataDir, "screenshots");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var image = new MemoryStream();
+        await RunAdbAsync(_cfgMgr.Paths, CurrentSerial(), timeout.Token, image, "exec-out", "screencap", "-p");
+        if (!image.GetBuffer().AsSpan(0, (int)image.Length).StartsWith(new byte[] {137,80,78,71,13,10,26,10}))
+            throw new IOException("截屏失败");
+        await File.WriteAllBytesAsync(path, image.ToArray());
+        return path;
+    }
+
+    private static Task<string> RunAdbSilentAsync(LauncherPaths p, string serial, CancellationToken ct, params string[] args)
+        => RunAdbAsync(p, serial, ct, null, args);
+
+    private static async Task<string> RunAdbAsync(LauncherPaths p, string serial, CancellationToken ct, Stream? binary, params string[] args)
     {
         var psi = new ProcessStartInfo
         {
@@ -529,11 +656,15 @@ public sealed class EmulatorRunner
         }
         p.ApplyEnvironment(psi.Environment);
 
-        using var proc = Process.Start(psi);
-        if (proc is null) return string.Empty;
-
-        var output = await proc.StandardOutput.ReadToEndAsync(ct);
+        using var proc = Process.Start(psi) ?? throw new IOException("无法启动 ADB");
+        using var registration = ct.Register(() => { try { proc.Kill(); } catch { } });
+        var error = proc.StandardError.ReadToEndAsync(ct);
+        var output = "";
+        if (binary == null) output = await proc.StandardOutput.ReadToEndAsync(ct);
+        else await proc.StandardOutput.BaseStream.CopyToAsync(binary, ct);
         await proc.WaitForExitAsync(ct);
+        var message = await error;
+        if (proc.ExitCode != 0) throw new IOException($"ADB 操作失败 ({proc.ExitCode}) {message}");
         return output;
     }
 
