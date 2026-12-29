@@ -3,6 +3,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using PlayEmulatorLauncher.Models;
@@ -17,6 +19,8 @@ public sealed record InstallProgress(bool Active, int Percent, string Stage, str
 /// </summary>
 public sealed class OneClickInstaller
 {
+    private sealed record EffectiveProxy(bool Enabled, string Host, int Port, string FullUrl, string Source);
+
     private const string AdoptiumJdk17WinUrl =
         "https://api.adoptium.net/v3/binary/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk";
     private const string GoogleRepoXmlUrl =
@@ -95,6 +99,20 @@ public sealed class OneClickInstaller
         Directory.CreateDirectory(p.SdkDir);
         Directory.CreateDirectory(p.AvdHome);
 
+        var effProxy = await ResolveEffectiveProxyAsync(cfg, ct);
+        switch (effProxy.Source)
+        {
+            case "system":
+                _log($"[代理] 自动检测到系统代理 {effProxy.Host}:{effProxy.Port}，将用于下载组件");
+                break;
+            case "manual":
+                _log($"[代理] 使用已配置的本机代理 {effProxy.Host}:{effProxy.Port} 下载组件");
+                break;
+            default:
+                _log("[代理] 未检测到可用代理，将尝试直连下载（若网络超时请开启本机代理）");
+                break;
+        }
+
         // Step 1: Portable JDK 17
         if (string.IsNullOrEmpty(p.JavaHome()))
         {
@@ -102,7 +120,7 @@ public sealed class OneClickInstaller
             Report(true, 5, "第 1/5 步：准备 Java 环境", "正在连接 Adoptium 下载便携版 OpenJDK 17...");
 
             var jdkZip = Path.Combine(p.TempDir, "jdk17.zip");
-            await DownloadFileAsync(cfg, AdoptiumJdk17WinUrl, jdkZip, (dl, total) =>
+            await DownloadFileAsync(effProxy, AdoptiumJdk17WinUrl, jdkZip, (dl, total) =>
             {
                 if (total > 0)
                 {
@@ -128,11 +146,11 @@ public sealed class OneClickInstaller
             _log("[2/5] 正在获取 Google 官方 Android 命令行工具...");
             Report(true, 22, "第 2/5 步：下载 Google 工具链", "正在查询最新版本下载地址...");
 
-            var cmdUrl = await ResolveCmdToolsUrlAsync(cfg, ct);
+            var cmdUrl = await ResolveCmdToolsUrlAsync(effProxy, ct);
             _log($"[2/5] 下载地址: {cmdUrl}");
 
             var cmdZip = Path.Combine(p.TempDir, "cmdline-tools.zip");
-            await DownloadFileAsync(cfg, cmdUrl, cmdZip, (dl, total) =>
+            await DownloadFileAsync(effProxy, cmdUrl, cmdZip, (dl, total) =>
             {
                 if (total > 0)
                 {
@@ -164,49 +182,73 @@ public sealed class OneClickInstaller
             _log("[2/5] 检测到 Google 工具链已存在，跳过下载");
         }
 
-        var proxyArgs = BuildSdkProxyArgs(cfg);
+        var proxyArgs = BuildSdkProxyArgs(effProxy);
+        var extraJavaOpts = BuildSdkJavaOpts(effProxy);
 
         // Step 3: Accept licenses automatically
         _log("[3/5] 正在自动确认 Google 官方软件许可协议...");
         Report(true, 38, "第 3/5 步：确认官方协议", "正在自动同意 Android SDK 许可协议...");
-        var licArgs = $"--sdk_root=\"{p.SdkDir}\" {proxyArgs} --licenses";
-        var licCode = await RunBatchAsync(p, p.SdkManagerPath, licArgs, string.Concat(Enumerable.Repeat("y\n", 20)), null, ct);
+        var licArgs = BuildSdkArgs(p.SdkDir, proxyArgs, "--licenses");
+        var (licCode, licHint) = await RunBatchAsync(
+            p, p.SdkManagerPath, licArgs, extraJavaOpts,
+            string.Concat(Enumerable.Repeat("y\n", 20)), null, ct);
         if (licCode != 0)
         {
-            _log($"[3/5] 协议确认返回代码 {licCode}（部分情况下可继续）");
+            _log($"[3/5] 协议确认返回代码 {licCode}（部分情况下可继续）" +
+                 (string.IsNullOrEmpty(licHint) ? string.Empty : $": {licHint}"));
         }
 
-        // Step 4: Install platform-tools, emulator, and Google Play system image
+        // Step 4: Install platform-tools, emulator, and Google Play system image sequentially
+        // so already-installed packages are skipped and each package gets automatic retries.
         var sysImgPkg = cfg.SystemImagePackage;
         var androidVer = cfg.ApiLevel switch { 33 => 13, 35 => 15, _ => 14 };
-        _log($"[4/5] 正在下载模拟器引擎与 Android {androidVer} (Google Play) 镜像，文件约 2GB 请耐心等待...");
-        Report(true, 45, "第 4/5 步：下载模拟器与 Play 镜像", "正在下载 QEMU 模拟器引擎和 Google Play 官方系统镜像...");
+        _log($"[4/5] 正在分步下载模拟器引擎与 Android {androidVer} (Google Play) 镜像，文件约 2GB 请耐心等待...");
 
-        var installArgs = $"--sdk_root=\"{p.SdkDir}\" {proxyArgs} --install \"platform-tools\" \"emulator\" \"{sysImgPkg}\"";
-        var installCode = await RunBatchAsync(p, p.SdkManagerPath, installArgs, string.Concat(Enumerable.Repeat("y\n", 10)), line =>
+        var sdkSteps = new (string Pkg, string Label, int StartPct, int EndPct, Func<bool> IsReady)[]
         {
-            var m = PercentRegex.Match(line);
-            if (m.Success && int.TryParse(m.Groups[1].Value, out var sub))
-            {
-                sub = Math.Clamp(sub, 0, 100);
-                var mapped = 45 + (86 - 45) * sub / 100;
-                Report(true, mapped, "第 4/5 步：下载模拟器与 Play 镜像", line);
-            }
-            else
-            {
-                _log("  " + line);
-            }
-        }, ct);
+            (
+                "platform-tools",
+                "ADB 调试工具 (platform-tools)",
+                45,
+                50,
+                () => File.Exists(p.AdbPath) &&
+                      File.Exists(Path.Combine(p.SdkDir, "platform-tools", "package.xml"))
+            ),
+            (
+                "emulator",
+                "QEMU 模拟器引擎 (emulator)",
+                50,
+                62,
+                () => File.Exists(p.EmulatorPath) &&
+                      File.Exists(Path.Combine(p.SdkDir, "emulator", "package.xml"))
+            ),
+            (
+                sysImgPkg,
+                $"Android {androidVer} (Google Play) 官方镜像",
+                62,
+                86,
+                () => File.Exists(Path.Combine(p.SystemImageDir(cfg.ApiLevel), "package.xml"))
+            ),
+        };
 
-        if (installCode != 0)
+        foreach (var step in sdkSteps)
         {
-            throw new InvalidOperationException("下载模拟器或 Google Play 镜像失败（若网络超时，请检查代理是否正常后重试）");
+            if (step.IsReady())
+            {
+                _log($"[4/5] 检测到 {step.Label} 已安装，跳过下载");
+                Report(true, step.EndPct, "第 4/5 步：下载模拟器与 Play 镜像", $"{step.Label} 已就绪");
+                continue;
+            }
+
+            await InstallSdkPackageWithRetryAsync(
+                p, proxyArgs, extraJavaOpts,
+                step.Pkg, step.Label, step.StartPct, step.EndPct, ct);
         }
 
         // Best-effort download of Google AEHD driver (helpful for AMD hosts when Hyper-V is off)
         _log("[4/5] 正在顺便获取 Google 官方硬件加速驱动包（AEHD）...");
-        var aehdArgs = $"--sdk_root=\"{p.SdkDir}\" {proxyArgs} --install \"extras;google;Android_Emulator_Hypervisor_Driver\"";
-        var aehdCode = await RunBatchAsync(p, p.SdkManagerPath, aehdArgs, string.Empty, null, ct);
+        var aehdArgs = BuildSdkArgs(p.SdkDir, proxyArgs, "--install \"extras;google;Android_Emulator_Hypervisor_Driver\"");
+        var (aehdCode, _) = await RunBatchAsync(p, p.SdkManagerPath, aehdArgs, extraJavaOpts, string.Empty, null, ct);
         if (aehdCode != 0)
         {
             _log("[提示] 预下载 AEHD 驱动包跳过（若电脑已启用 WHPX/Hyper-V 则无需此驱动）");
@@ -217,10 +259,11 @@ public sealed class OneClickInstaller
         Report(true, 90, "第 5/5 步：创建虚拟手机", "正在创建 PlayPhone 并应用 AMD 高性能与大存储调优...");
 
         var createArgs = $"create avd --name \"{LauncherPaths.DefaultAvdName}\" --package \"{sysImgPkg}\" --device pixel_7 --force";
-        var createCode = await RunBatchAsync(p, p.AvdManagerPath, createArgs, "no\n", null, ct);
+        var (createCode, createHint) = await RunBatchAsync(p, p.AvdManagerPath, createArgs, extraJavaOpts, "no\n", null, ct);
         if (createCode != 0)
         {
-            throw new InvalidOperationException("创建虚拟手机失败，请查看运行日志排查原因");
+            var detail = string.IsNullOrEmpty(createHint) ? "请查看运行日志排查原因" : createHint;
+            throw new InvalidOperationException($"创建虚拟手机失败：{detail}");
         }
 
         AvdConfigurator.Apply(p, cfg);
@@ -228,35 +271,175 @@ public sealed class OneClickInstaller
         _log($"[5/5] 虚拟手机 {LauncherPaths.DefaultAvdName} 已创建并调优（{w}x{h} @ {cfg.MaxFps} FPS | {cfg.CpuCores}核 / {cfg.RamMb}MB / {cfg.StorageGb}GB）");
     }
 
-    private static HttpClient CreateHttpClient(LauncherConfig cfg, TimeSpan timeout)
+    private async Task InstallSdkPackageWithRetryAsync(
+        LauncherPaths p,
+        string proxyArgs,
+        string extraJavaOpts,
+        string pkg,
+        string label,
+        int startPct,
+        int endPct,
+        CancellationToken ct)
     {
-        var handler = new HttpClientHandler();
+        const int maxAttempts = 3;
+        string lastHint = string.Empty;
+
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (attempt == 1)
+            {
+                _log($"[4/5] 正在下载 {label} ...");
+                Report(true, startPct, "第 4/5 步：下载模拟器与 Play 镜像", $"正在下载 {label}...");
+            }
+            else
+            {
+                _log($"[4/5] 正在第 {attempt}/{maxAttempts} 次重试下载 {label} ...");
+                Report(true, startPct, "第 4/5 步：下载模拟器与 Play 镜像",
+                    $"网络波动，正在第 {attempt}/{maxAttempts} 次重试 {label}...");
+            }
+
+            var installArgs = BuildSdkArgs(p.SdkDir, proxyArgs, $"--install \"{pkg}\"");
+            var (code, hint) = await RunBatchAsync(
+                p, p.SdkManagerPath, installArgs, extraJavaOpts,
+                string.Concat(Enumerable.Repeat("y\n", 10)),
+                line =>
+                {
+                    var m = PercentRegex.Match(line);
+                    if (m.Success && int.TryParse(m.Groups[1].Value, out var sub))
+                    {
+                        sub = Math.Clamp(sub, 0, 100);
+                        var mapped = startPct + (endPct - startPct) * sub / 100;
+                        Report(true, mapped, "第 4/5 步：下载模拟器与 Play 镜像", line);
+                    }
+                    else
+                    {
+                        _log("  " + line);
+                    }
+                }, ct);
+
+            if (code == 0)
+            {
+                _log($"[4/5] {label} 下载完成");
+                return;
+            }
+
+            lastHint = hint;
+            if (attempt < maxAttempts)
+            {
+                var reason = string.IsNullOrEmpty(hint) ? $"退出代码 {code}" : hint;
+                _log($"[提示] {label} 本次下载失败（{reason}），3 秒后自动重试...");
+                await Task.Delay(TimeSpan.FromSeconds(3), ct);
+            }
+        }
+
+        if (!string.IsNullOrEmpty(lastHint))
+        {
+            throw new InvalidOperationException(
+                $"下载 {label} 失败（{lastHint}）。请检查代理节点是否畅通后重试，或在「维护与日志」查看详情");
+        }
+        throw new InvalidOperationException(
+            $"下载 {label} 失败（若网络超时，请检查代理节点是否畅通后重试，或在「维护与日志」查看详情）");
+    }
+
+    private static async Task<EffectiveProxy> ResolveEffectiveProxyAsync(LauncherConfig cfg, CancellationToken ct)
+    {
         if (cfg.ProxyEnabled)
         {
-            if (!LauncherConfig.TryParseProxy(cfg.ProxyAddress, out _, out _, out var fullUrl, out var err))
+            if (!LauncherConfig.TryParseProxy(cfg.ProxyAddress, out var host, out var port, out var fullUrl, out var err))
             {
                 throw new InvalidOperationException(err);
             }
-            handler.Proxy = new WebProxy(fullUrl);
-            handler.UseProxy = true;
+            return new EffectiveProxy(true, host, port, fullUrl, "manual");
         }
 
-        var client = new HttpClient(handler) { Timeout = timeout };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.0");
-        return client;
+        try
+        {
+            var target = new Uri("https://dl.google.com/");
+            var defaultProxy = HttpClient.DefaultProxy;
+            if (!defaultProxy.IsBypassed(target))
+            {
+                var proxyUri = defaultProxy.GetProxy(target);
+                if (proxyUri is not null &&
+                    !string.Equals(proxyUri.Host, target.Host, StringComparison.OrdinalIgnoreCase) &&
+                    proxyUri.Port > 0 &&
+                    await IsProxyReachableAsync(proxyUri.Host, proxyUri.Port, TimeSpan.FromMilliseconds(1500), ct))
+                {
+                    return new EffectiveProxy(
+                        true,
+                        proxyUri.Host,
+                        proxyUri.Port,
+                        $"http://{proxyUri.Host}:{proxyUri.Port}",
+                        "system");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            // Ignore system proxy inspection errors and fall back to direct connection.
+        }
+
+        return new EffectiveProxy(false, string.Empty, 0, string.Empty, string.Empty);
     }
 
-    private static async Task<string> ResolveCmdToolsUrlAsync(LauncherConfig cfg, CancellationToken ct)
+    private static async Task<bool> IsProxyReachableAsync(string host, int port, TimeSpan timeout, CancellationToken ct)
     {
         try
         {
-            using var client = CreateHttpClient(cfg, TimeSpan.FromSeconds(15));
+            using var tcp = new TcpClient();
+            using var tcpCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            tcpCts.CancelAfter(timeout);
+            await tcp.ConnectAsync(host, port, tcpCts.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static HttpClient CreateHttpClient(EffectiveProxy effProxy, TimeSpan timeout)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(20),
+            ResponseDrainTimeout = TimeSpan.FromSeconds(10),
+            UseProxy = true,
+        };
+        if (effProxy.Enabled)
+        {
+            handler.Proxy = new WebProxy(effProxy.FullUrl);
+        }
+
+        var client = new HttpClient(handler) { Timeout = timeout };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayEmulatorLauncher/2.0.1");
+        return client;
+    }
+
+    private static async Task<string> ResolveCmdToolsUrlAsync(EffectiveProxy effProxy, CancellationToken ct)
+    {
+        try
+        {
+            using var client = CreateHttpClient(effProxy, TimeSpan.FromSeconds(20));
             var xml = await client.GetStringAsync(GoogleRepoXmlUrl, ct);
             var matches = CmdToolsRegex.Matches(xml);
             if (matches.Count > 0)
             {
                 return "https://dl.google.com/android/repository/" + matches[^1].Value;
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -266,25 +449,99 @@ public sealed class OneClickInstaller
     }
 
     private static async Task DownloadFileAsync(
-        LauncherConfig cfg,
+        EffectiveProxy effProxy,
         string url,
         string dstPath,
         Action<long, long> onProgress,
         CancellationToken ct)
     {
-        using var client = CreateHttpClient(cfg, Timeout.InfiniteTimeSpan);
-        using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        resp.EnsureSuccessStatusCode();
-
         Directory.CreateDirectory(Path.GetDirectoryName(dstPath)!);
         var partPath = dstPath + ".part";
-        var total = resp.Content.Headers.ContentLength ?? -1;
+        const int maxAttempts = 3;
+        Exception? lastErr = null;
+
+        using var client = CreateHttpClient(effProxy, Timeout.InfiniteTimeSpan);
+
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var retryNeeded = await DownloadOnceAsync(client, url, partPath, dstPath, onProgress, ct);
+                if (!retryNeeded)
+                {
+                    return;
+                }
+                lastErr = new IOException("下载断点续传范围无效");
+            }
+            catch (OperationCanceledException)
+            {
+                TryDelete(partPath);
+                throw;
+            }
+            catch (Exception ex) when (attempt < maxAttempts)
+            {
+                lastErr = ex;
+                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            }
+        }
+
+        throw lastErr ?? new IOException($"下载失败: {url}");
+    }
+
+    private static async Task<bool> DownloadOnceAsync(
+        HttpClient client,
+        string url,
+        string partPath,
+        string dstPath,
+        Action<long, long> onProgress,
+        CancellationToken ct)
+    {
+        long offset = 0;
+        if (File.Exists(partPath))
+        {
+            offset = new FileInfo(partPath).Length;
+        }
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (offset > 0)
+        {
+            req.Headers.Range = new RangeHeaderValue(offset, null);
+        }
+
+        using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+
+        if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            TryDelete(partPath);
+            return true;
+        }
+
+        FileMode mode;
+        long downloaded;
+        long total;
+        if (resp.StatusCode == HttpStatusCode.PartialContent)
+        {
+            mode = FileMode.Append;
+            downloaded = offset;
+            total = resp.Content.Headers.ContentLength is { } len ? offset + len : -1;
+        }
+        else if (resp.StatusCode == HttpStatusCode.OK)
+        {
+            mode = FileMode.Create;
+            downloaded = 0;
+            total = resp.Content.Headers.ContentLength ?? -1;
+        }
+        else
+        {
+            resp.EnsureSuccessStatusCode();
+            throw new HttpRequestException($"服务器返回状态码 {(int)resp.StatusCode}");
+        }
 
         await using (var src = await resp.Content.ReadAsStreamAsync(ct))
-        await using (var dst = File.Create(partPath))
+        await using (var dst = new FileStream(partPath, mode, FileAccess.Write, FileShare.None))
         {
             var buf = new byte[64 * 1024];
-            long downloaded = 0;
             var sw = Stopwatch.StartNew();
 
             while (true)
@@ -307,6 +564,7 @@ public sealed class OneClickInstaller
 
         if (File.Exists(dstPath)) File.Delete(dstPath);
         File.Move(partPath, dstPath);
+        return false;
     }
 
     private static void ExtractZipSafe(string zipPath, string destDir)
@@ -334,20 +592,35 @@ public sealed class OneClickInstaller
         }
     }
 
-    private static string BuildSdkProxyArgs(LauncherConfig cfg)
+    private static string BuildSdkArgs(string sdkDir, string proxyArgs, string tailArgs)
     {
-        if (!cfg.ProxyEnabled) return string.Empty;
-        if (!LauncherConfig.TryParseProxy(cfg.ProxyAddress, out var host, out var port, out _, out var err))
-        {
-            throw new InvalidOperationException(err);
-        }
-        return $"--proxy=http --proxy_host={host} --proxy_port={port}";
+        var sdkArg = $"\"--sdk_root={sdkDir}\"";
+        return string.IsNullOrEmpty(proxyArgs)
+            ? $"{sdkArg} {tailArgs}"
+            : $"{sdkArg} {proxyArgs} {tailArgs}";
     }
 
-    private async Task<int> RunBatchAsync(
+    private static string BuildSdkProxyArgs(EffectiveProxy effProxy)
+    {
+        if (!effProxy.Enabled) return string.Empty;
+        return $"\"--proxy=http\" \"--proxy_host={effProxy.Host}\" \"--proxy_port={effProxy.Port}\"";
+    }
+
+    private static string BuildSdkJavaOpts(EffectiveProxy effProxy)
+    {
+        var opts = "-Djava.net.preferIPv4Stack=true -Dsun.net.client.defaultConnectTimeout=30000 -Dsun.net.client.defaultReadTimeout=60000";
+        if (effProxy.Enabled)
+        {
+            opts += $" -Dhttp.proxyHost={effProxy.Host} -Dhttp.proxyPort={effProxy.Port} -Dhttps.proxyHost={effProxy.Host} -Dhttps.proxyPort={effProxy.Port}";
+        }
+        return opts;
+    }
+
+    private async Task<(int ExitCode, string ErrorHint)> RunBatchAsync(
         LauncherPaths p,
         string batPath,
         string args,
+        string extraJavaOpts,
         string stdinText,
         Action<string>? onLine,
         CancellationToken ct)
@@ -355,7 +628,7 @@ public sealed class OneClickInstaller
         var psi = new ProcessStartInfo
         {
             FileName = "cmd.exe",
-            Arguments = $"/C \"\"{batPath}\" {args}\"",
+            Arguments = $"/S /C \"\"{batPath}\" {args}\"",
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -365,6 +638,19 @@ public sealed class OneClickInstaller
             StandardErrorEncoding = Encoding.UTF8,
         };
         p.ApplyEnvironment(psi.Environment);
+
+        if (!string.IsNullOrWhiteSpace(extraJavaOpts))
+        {
+            var existingKey = psi.Environment.Keys.FirstOrDefault(k => string.Equals(k, "JAVA_OPTS", StringComparison.OrdinalIgnoreCase));
+            var existingVal = existingKey is not null ? psi.Environment[existingKey] : null;
+            if (existingKey is not null && existingKey != "JAVA_OPTS")
+            {
+                psi.Environment.Remove(existingKey);
+            }
+            psi.Environment["JAVA_OPTS"] = string.IsNullOrWhiteSpace(existingVal)
+                ? extraJavaOpts
+                : $"{existingVal.Trim()} {extraJavaOpts}";
+        }
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"无法启动命令行工具: {batPath}");
         using var reg = ct.Register(() =>
@@ -378,14 +664,62 @@ public sealed class OneClickInstaller
         }
         proc.StandardInput.Close();
 
-        var outTask = ReadLinesAsync(proc.StandardOutput, onLine, ct);
-        var errTask = ReadLinesAsync(proc.StandardError, onLine, ct);
+        var linesLock = new object();
+        var lines = new List<string>(80);
+
+        void HandleLine(string line)
+        {
+            if (!PercentRegex.IsMatch(line))
+            {
+                lock (linesLock)
+                {
+                    lines.Add(line);
+                    if (lines.Count > 80) lines.RemoveAt(0);
+                }
+            }
+            if (onLine is not null) onLine(line);
+            else _log("  " + line);
+        }
+
+        var outTask = ReadLinesAsync(proc.StandardOutput, HandleLine, ct);
+        var errTask = ReadLinesAsync(proc.StandardError, HandleLine, ct);
 
         await Task.WhenAll(outTask, errTask, proc.WaitForExitAsync(ct));
-        return proc.ExitCode;
+
+        string hint;
+        lock (linesLock)
+        {
+            hint = ExtractSdkErrorHint(lines);
+        }
+        return (proc.ExitCode, hint);
     }
 
-    private async Task ReadLinesAsync(StreamReader reader, Action<string>? onLine, CancellationToken ct)
+    private static string ExtractSdkErrorHint(List<string> lines)
+    {
+        string[] keywords = ["exception", "timed out", "timeout", "failed", "error", "refused", "unable", "warning"];
+        for (var i = lines.Count - 1; i >= 0; i--)
+        {
+            var line = lines[i].Trim();
+            if (line.Length == 0) continue;
+            var lower = line.ToLowerInvariant();
+            if (keywords.Any(kw => lower.Contains(kw, StringComparison.Ordinal)))
+            {
+                return line.Length > 220 ? line[..220] + "..." : line;
+            }
+        }
+
+        for (var i = lines.Count - 1; i >= 0; i--)
+        {
+            var line = lines[i].Trim();
+            if (line.Length > 0)
+            {
+                return line.Length > 220 ? line[..220] + "..." : line;
+            }
+        }
+        return string.Empty;
+    }
+
+    private static async Task ReadLinesAsync(StreamReader reader, Action<string> onLine, CancellationToken ct)
     {
         var sb = new StringBuilder();
         var buf = new char[1024];
@@ -404,11 +738,7 @@ public sealed class OneClickInstaller
                     {
                         var line = sb.ToString().Trim();
                         sb.Clear();
-                        if (line.Length > 0)
-                        {
-                            if (onLine is not null) onLine(line);
-                            else _log("  " + line);
-                        }
+                        if (line.Length > 0) onLine(line);
                     }
                 }
                 else
@@ -421,11 +751,7 @@ public sealed class OneClickInstaller
         if (sb.Length > 0)
         {
             var line = sb.ToString().Trim();
-            if (line.Length > 0)
-            {
-                if (onLine is not null) onLine(line);
-                else _log("  " + line);
-            }
+            if (line.Length > 0) onLine(line);
         }
     }
 
