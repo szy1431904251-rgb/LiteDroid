@@ -1,0 +1,7 @@
+# Portable runtime data (SDK, JDK, Play system images, AVDs)
+AndroidEmulatorData/
+
+# Local build outputs
+*.exe
+PlayEmulatorLauncher
+dist/

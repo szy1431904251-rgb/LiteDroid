@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Android Play 模拟器启动器</title>
+<style>
+  :root {
+    --bg-mica: #f3f3f3;
+    --bg-nav: #eeeeee;
+    --bg-card: rgba(255, 255, 255, 0.78);
+    --bg-card-solid: #ffffff;
+    --bg-card-hover: rgba(255, 255, 255, 0.96);
+    --bg-subtle: rgba(0, 0, 0, 0.036);
+    --bg-subtle-hover: rgba(0, 0, 0, 0.06);
+    --border: rgba(0, 0, 0, 0.065);
+    --border-strong: rgba(0, 0, 0, 0.14);
+    --text-primary: #1a1a1a;
+    --text-secondary: #5d5d5d;
+    --text-tertiary: #767676;
+    --accent: #0067c0;
+    --accent-hover: #1975c5;
+    --accent-pressed: #005a9e;
+    --accent-text: #ffffff;
+    --success-bg: #dff6dd;
+    --success-fg: #0f7b0f;
+    --warn-bg: #fff4ce;
+    --warn-fg: #9d5d00;
+    --danger-bg: #fde7e9;
+    --danger-fg: #c42b1c;
+    --info-bg: #e5f1fb;
+    --info-fg: #005a9e;
+    --radius: 8px;
+    --radius-sm: 4px;
+    --font: "Segoe UI Variable", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg-mica: #202020;
+      --bg-nav: #1c1c1c;
+      --bg-card: rgba(255, 255, 255, 0.052);
+      --bg-card-solid: #2b2b2b;
+      --bg-card-hover: rgba(255, 255, 255, 0.085);
+      --bg-subtle: rgba(255, 255, 255, 0.055);
+      --bg-subtle-hover: rgba(255, 255, 255, 0.09);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text-primary: #ffffff;
+      --text-secondary: #c5c5c5;
+      --text-tertiary: #9e9e9e;
+      --accent: #60cdff;
+      --accent-hover: #7ad5ff;
+      --accent-pressed: #4cc2ff;
+      --accent-text: #000000;
+      --success-bg: rgba(108, 203, 95, 0.16);
+      --success-fg: #6ccb5f;
+      --warn-bg: rgba(252, 225, 0, 0.14);
+      --warn-fg: #fce100;
+      --danger-bg: rgba(255, 153, 164, 0.16);
+      --danger-fg: #ff99a4;
+      --info-bg: rgba(96, 205, 255, 0.15);
+      --info-fg: #60cdff;
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    height: 100%;
+    font-family: var(--font);
+    font-size: 14px;
+    color: var(--text-primary);
+    background: var(--bg-mica);
+    overflow: hidden;
+  }
+
+  /* WinUI 3 NavigationView Shell */
+  .shell {
+    display: flex;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  .nav {
+    width: 224px;
+    flex-shrink: 0;
+    background: var(--bg-nav);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 16px 8px 12px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px 18px;
+  }
+  .brand-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: var(--accent);
+    color: var(--accent-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 15px;
+    flex-shrink: 0;
+  }
+  .brand-title { font-size: 14px; font-weight: 600; line-height: 1.25; }
+  .brand-sub { font-size: 11px; color: var(--text-tertiary); }
+
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+  }
+
+  .nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 6px;
+    color: var(--text-primary);
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 14px;
+    text-align: left;
+    transition: background 0.12s ease;
+  }
+  .nav-item:hover { background: var(--bg-subtle); }
+  .nav-item.active { background: var(--bg-subtle-hover); font-weight: 600; }
+  .nav-item.active::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 3px;
+    background: var(--accent);
+  }
+  .nav-ico { width: 18px; height: 18px; opacity: 0.85; flex-shrink: 0; }
+
+  .nav-footer {
+    padding: 10px 12px 4px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+    line-height: 1.5;
+  }
+
+  /* Main Content Area */
+  .main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 26px 32px 32px;
+  }
+  .main::-webkit-scrollbar { width: 8px; }
+  .main::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
+
+  .page { display: none; max-width: 780px; animation: fadeIn 0.14s ease; }
+  .page.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+  .page-title {
+    font-size: 26px;
+    font-weight: 600;
+    margin-bottom: 18px;
+    letter-spacing: -0.01em;
+  }
+  .section-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin: 20px 0 8px 2px;
+  }
+
+  /* WinUI Cards */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin-bottom: 10px;
+  }
+
+  .hero-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 20px 22px;
+  }
+  .hero-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
+  .hero-avatar {
+    width: 52px;
+    height: 52px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #0078d4, #00a4ef);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .hero-name {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .hero-meta { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+  .hero-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  /* Status Badge */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .badge-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .badge.ok { background: var(--success-bg); color: var(--success-fg); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .badge.info { background: var(--info-bg); color: var(--info-fg); }
+  .badge.danger { background: var(--danger-bg); color: var(--danger-fg); }
+
+  /* WinUI InfoBar */
+  .infobar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: var(--radius);
+    margin-bottom: 10px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .infobar.info { background: var(--info-bg); color: var(--info-fg); }
+  .infobar.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .infobar.ok { background: var(--success-bg); color: var(--success-fg); }
+  .infobar.danger { background: var(--danger-bg); color: var(--danger-fg); }
+  .infobar-text { flex: 1; }
+
+  /* WinUI SettingsCard Row */
+  .setting-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .setting-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 64px;
+  }
+  .setting-info { flex: 1; min-width: 0; }
+  .setting-title { font-size: 14px; font-weight: 500; margin-bottom: 2px; }
+  .setting-desc { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+  .setting-ctrl { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
+
+  /* WinUI Buttons */
+  .btn {
+    height: 34px;
+    padding: 0 16px;
+    border-radius: var(--radius-sm);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-card-solid);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background 0.1s ease, opacity 0.1s ease;
+  }
+  .btn:hover:not(:disabled) { background: var(--bg-subtle-hover); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: transparent;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn-primary:active:not(:disabled) { background: var(--accent-pressed); }
+  .btn-danger {
+    color: var(--danger-fg);
+    border-color: rgba(196, 43, 28, 0.35);
+  }
+  .btn-lg { height: 38px; padding: 0 22px; font-size: 14px; }
+  .btn-sm { height: 28px; padding: 0 12px; font-size: 12.5px; }
+
+  /* Segmented Control (Fluent Pill Group) */
+  .seg {
+    display: inline-flex;
+    background: var(--bg-subtle);
+    padding: 3px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    gap: 2px;
+  }
+  .seg-btn {
+    height: 28px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+  .seg-btn:hover { color: var(--text-primary); }
+  .seg-btn.active {
+    background: var(--bg-card-solid);
+    color: var(--text-primary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+
+  /* WinUI ToggleSwitch */
+  .toggle {
+    position: relative;
+    width: 40px;
+    height: 20px;
+    display: inline-block;
+    cursor: pointer;
+  }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .toggle-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 99px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    transition: all 0.15s ease;
+  }
+  .toggle-track::after {
+    content: "";
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    left: 3px;
+    top: 3px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    transition: all 0.15s ease;
+  }
+  .toggle input:checked + .toggle-track {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .toggle input:checked + .toggle-track::after {
+    transform: translateX(20px);
+    background: var(--accent-text);
+  }
+
+  /* TextBox & Select */
+  .input, .select {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    border-bottom-width: 2px;
+    background: var(--bg-card-solid);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 13.5px;
+    outline: none;
+  }
+  .input:focus, .select:focus { border-bottom-color: var(--accent); }
+
+  /* Fluent ProgressBar */
+  .progress-wrap { margin-top: 10px; }
+  .progress-header { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 6px; }
+  .progress-track {
+    height: 4px;
+    background: var(--bg-subtle-hover);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    border-radius: 99px;
+    transition: width 0.25s ease;
+  }
+  .progress-detail { font-size: 12px; color: var(--text-secondary); margin-top: 6px; word-break: break-all; }
+
+  /* APK Drop Zone */
+  .dropzone {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius);
+    padding: 18px;
+    text-align: center;
+    background: var(--bg-card);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--accent);
+    background: var(--info-bg);
+  }
+  .dropzone-title { font-size: 14px; font-weight: 500; margin-bottom: 4px; }
+  .dropzone-sub { font-size: 12px; color: var(--text-secondary); }
+
+  /* Log Viewer */
+  .log-box {
+    background: var(--bg-card-solid);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    height: 260px;
+    overflow-y: auto;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    user-select: text;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    background: var(--bg-card-solid);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 10px 16px;
+    font-size: 13px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+    opacity: 0;
+    transform: translateY(10px);
+    pointer-events: none;
+    transition: all 0.2s ease;
+    z-index: 99;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  .hidden { display: none !important; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .chip {
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .chip:hover { color: var(--text-primary); background: var(--bg-subtle-hover); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- WinUI 3 Left NavigationView -->
+  <aside class="nav">
+    <div class="brand">
+      <div class="brand-icon">P</div>
+      <div>
+        <div class="brand-title">Play 模拟器</div>
+        <div class="brand-sub">Google 官方 · AMD 优化</div>
+      </div>
+    </div>
+
+    <div class="nav-list">
+      <button class="nav-item active" data-page="home">
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5z"/>
+        </svg>
+        概览与启动
+      </button>
+      <button class="nav-item" data-page="perf">
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>
+        </svg>
+        性能与画面
+      </button>
+      <button class="nav-item" data-page="proxy">
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+        网络与代理
+      </button>
+      <button class="nav-item" data-page="tools">
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2-2 2.3-2.3z"/>
+        </svg>
+        维护与日志
+      </button>
+    </div>
+
+    <div class="nav-footer">
+      便携模式 · 不占 C 盘<br />
+      <span id="navDataDir" title="">数据随程序目录保存</span>
+    </div>
+  </aside>
+
+  <!-- Main Content -->
+  <main class="main">
+    <!-- PAGE 1: HOME -->
+    <section id="page-home" class="page active">
+      <h1 class="page-title">概览与启动</h1>
+
+      <!-- Hero Status Card -->
+      <div class="card hero-card">
+        <div class="hero-left">
+          <div class="hero-avatar">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10" y1="18" x2="14" y2="18"/>
+            </svg>
+          </div>
+          <div>
+            <div class="hero-name">
+              <span>PlayPhone 虚拟手机</span>
+              <span id="statusBadge" class="badge info"><span class="badge-dot"></span>检测中</span>
+            </div>
+            <div id="heroSummary" class="hero-meta">正在读取本机配置与模拟器状态...</div>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <button id="btnInstall" class="btn btn-primary btn-lg hidden">一键安装环境</button>
+          <button id="btnStart" class="btn btn-primary btn-lg hidden">启动模拟器</button>
+          <button id="btnStop" class="btn btn-danger btn-lg hidden">关闭模拟器</button>
+        </div>
+      </div>
+
+      <!-- Install Progress Card -->
+      <div id="installCard" class="card hidden">
+        <div class="progress-wrap" style="margin-top:0">
+          <div class="progress-header">
+            <strong id="installStage">准备安装...</strong>
+            <span id="installPct">0%</span>
+          </div>
+          <div class="progress-track"><div id="installBar" class="progress-fill"></div></div>
+          <div class="progress-detail" id="installDetail">请保持网络通畅，首次下载约 2GB</div>
+          <div style="margin-top:10px; text-align:right;">
+            <button id="btnCancelInstall" class="btn btn-sm">取消安装</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Alerts / InfoBars -->
+      <div id="accelBar" class="infobar info hidden">
+        <div id="accelText" class="infobar-text"></div>
+        <button id="btnQuickAEHD" class="btn btn-sm hidden">安装加速驱动</button>
+      </div>
+      <div id="errorBar" class="infobar danger hidden">
+        <div id="errorText" class="infobar-text"></div>
+      </div>
+
+      <div class="section-label">快捷安装应用</div>
+      <div id="apkDropZone" class="dropzone">
+        <input id="apkInput" type="file" accept=".apk" class="hidden" />
+        <div class="dropzone-title">点击选择 APK 文件，或直接把 APK 拖到这里</div>
+        <div id="apkHint" class="dropzone-sub">模拟器开机进入桌面后即可一键安装（也支持直接在模拟器内打开 Google Play 商店下载）</div>
+      </div>
+
+      <div class="section-label">常用快捷项</div>
+      <div class="setting-group">
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">本机代理（Google Play / ChatGPT 联网）</div>
+            <div id="homeProxyDesc" class="setting-desc">未开启 · 如需登录 Google Play 或下载镜像，请先开启代理</div>
+          </div>
+          <div class="setting-ctrl">
+            <label class="toggle">
+              <input id="homeProxyToggle" type="checkbox" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">冷启动修复</div>
+            <div class="setting-desc">修改了分辨率、帧率或代理后不生效，或遇到黑屏/卡死时点这里重新开机</div>
+          </div>
+          <div class="setting-ctrl">
+            <button id="btnColdBoot" class="btn">冷启动开机</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 2: PERFORMANCE & DISPLAY -->
+    <section id="page-perf" class="page">
+      <h1 class="page-title">性能与画面</h1>
+
+      <div class="infobar info">
+        <div class="infobar-text">已针对你的 <strong>AMD 5900X + RX 7800 XT</strong> 与 <strong>AI Max 392+ (32GB)</strong> 进行档位预设；修改分辨率或帧率上限后，建议点一次「冷启动开机」立即生效。</div>
+      </div>
+
+      <div class="section-label">画面设置</div>
+      <div class="setting-group">
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">画面分辨率</div>
+            <div class="setting-desc">1080P 更清晰；720P 负载更低、部分大型游戏帧率更稳</div>
+          </div>
+          <div class="setting-ctrl">
+            <div class="seg" data-group="resolution">
+              <button class="seg-btn" data-val="1080p">1080P 高清</button>
+              <button class="seg-btn" data-val="720p">720P 流畅</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">屏幕方向</div>
+            <div class="setting-desc">刷 ChatGPT / 日常软件建议竖屏，玩横屏手游可切横屏</div>
+          </div>
+          <div class="setting-ctrl">
+            <div class="seg" data-group="orientation">
+              <button class="seg-btn" data-val="portrait">竖屏</button>
+              <button class="seg-btn" data-val="landscape">横屏</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">帧率上限（FPS）</div>
+            <div class="setting-desc">限制模拟器最高刷新率；日常推荐 60 FPS，高刷游戏可选 90 / 120 FPS</div>
+          </div>
+          <div class="setting-ctrl">
+            <div class="seg" data-group="maxFps">
+              <button class="seg-btn" data-val="30">30</button>
+              <button class="seg-btn" data-val="60">60 推荐</button>
+              <button class="seg-btn" data-val="90">90</button>
+              <button class="seg-btn" data-val="120">120</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">显卡渲染模式</div>
+            <div class="setting-desc">AMD 显卡默认推荐「硬件加速」，个别游戏若花屏或闪退请改「兼容模式」</div>
+          </div>
+          <div class="setting-ctrl">
+            <select id="gpuMode" class="select">
+              <option value="host">硬件加速（推荐）</option>
+              <option value="angle_indirect">兼容模式（ANGLE 防花屏）</option>
+              <option value="swiftshader_indirect">软件渲染（兜底）</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-label">硬件性能与系统</div>
+      <div class="setting-group">
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">性能档位（32GB 内存优化）</div>
+            <div class="setting-desc">省电静音 4核/6G · 流畅游戏 6核/8G · 性能拉满 8核/12G</div>
+          </div>
+          <div class="setting-ctrl">
+            <div class="seg" data-group="performancePreset">
+              <button class="seg-btn" data-val="quiet">省电静音</button>
+              <button class="seg-btn" data-val="gaming">流畅游戏</button>
+              <button class="seg-btn" data-val="ultra">性能拉满</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">虚拟手机存储空间</div>
+            <div class="setting-desc">用于安装游戏与 App，默认 32GB（不会立即占满硬盘，按需增长）</div>
+          </div>
+          <div class="setting-ctrl">
+            <select id="storageGB" class="select">
+              <option value="24">24 GB</option>
+              <option value="32">32 GB（推荐）</option>
+              <option value="48">48 GB</option>
+              <option value="64">64 GB</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">Google Play 官方系统版本</div>
+            <div class="setting-desc">仅使用带完整 Google Play 商店的未 Root 官方镜像（切换版本需重新点安装）</div>
+          </div>
+          <div class="setting-ctrl">
+            <select id="apiLevel" class="select">
+              <option value="34">Android 14 + Google Play（推荐）</option>
+              <option value="33">Android 13 + Google Play</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 3: PROXY -->
+    <section id="page-proxy" class="page">
+      <h1 class="page-title">网络与代理</h1>
+
+      <div class="setting-group">
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">启用本机 HTTP 代理</div>
+            <div class="setting-desc">开启后，安装 Google 镜像及模拟器内的 Google Play、ChatGPT 会自动走此代理</div>
+          </div>
+          <div class="setting-ctrl">
+            <label class="toggle">
+              <input id="proxyEnabled" type="checkbox" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-title" style="margin-bottom:6px;">本机代理地址（IP:端口）</div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input id="proxyAddress" class="input" style="flex:1;" placeholder="例如 127.0.0.1:7890" />
+            <button id="btnSaveProxy" class="btn btn-primary">保存</button>
+            <button id="btnTestProxy" class="btn">测试连通性</button>
+          </div>
+          <div class="chips">
+            <span class="chip" data-proxy="127.0.0.1:7890">Clash 默认 (7890)</span>
+            <span class="chip" data-proxy="127.0.0.1:7897">Clash Verge (7897)</span>
+            <span class="chip" data-proxy="127.0.0.1:10809">v2rayN HTTP (10809)</span>
+          </div>
+          <div id="proxyResult" class="infobar info hidden" style="margin-top:12px; margin-bottom:0;">
+            <div id="proxyResultText" class="infobar-text"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="infobar warn" style="margin-top:10px;">
+        <div class="infobar-text">小贴士：如果代理软件里开了「允许局域网连接」且使用系统代理/TUN 模式，模拟器也会更顺畅；登录 ChatGPT 时建议使用稳定的住宅/纯净节点。</div>
+      </div>
+    </section>
+
+    <!-- PAGE 4: TOOLS & LOGS -->
+    <section id="page-tools" class="page">
+      <h1 class="page-title">维护与日志</h1>
+
+      <div class="setting-group">
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">安装 Google AEHD 硬件加速驱动</div>
+            <div class="setting-desc">如果你的电脑没有开启 WSL2 / Hyper-V，安装此驱动可让 AMD 处理器发挥满血虚拟化性能</div>
+          </div>
+          <div class="setting-ctrl">
+            <button id="btnInstallAEHD" class="btn">安装驱动</button>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">打开便携数据文件夹</div>
+            <div class="setting-desc">查看镜像与模拟器数据存放位置（整个文件夹可直接拷贝到另一台电脑）</div>
+          </div>
+          <div class="setting-ctrl">
+            <button id="btnOpenFolder" class="btn">打开文件夹</button>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-title">恢复出厂设置（清空手机数据）</div>
+            <div class="setting-desc">会清空模拟器内所有已装 App 和登录账号，用于系统损坏时彻底重来</div>
+          </div>
+          <div class="setting-ctrl">
+            <button id="btnWipeData" class="btn btn-danger">恢复出厂</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-label" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>运行日志（遇到问题可一键复制发给助手排查）</span>
+        <button id="btnCopyLogs" class="btn btn-sm">复制日志</button>
+      </div>
+      <div id="logBox" class="log-box">正在加载日志...</div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+let currentState = null;
+let currentConfig = null;
+let pollTimer = null;
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('请求失败: ' + res.status));
+  return data;
+}
+
+// NavigationView switching
+document.querySelectorAll('.nav-item').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    $('page-' + btn.dataset.page).classList.add('active');
+    if (btn.dataset.page === 'tools') refreshLogs();
+  });
+});
+
+function renderState(st) {
+  currentState = st;
+  currentConfig = st.config;
+  const env = st.env;
+  const cfg = st.config;
+  const inst = st.install;
+
+  $('navDataDir').textContent = env.dataDir;
+  $('navDataDir').title = env.dataDir;
+
+  // Badge & Hero Buttons
+  const badge = $('statusBadge');
+  const btnInstall = $('btnInstall');
+  const btnStart = $('btnStart');
+  const btnStop = $('btnStop');
+  btnInstall.classList.add('hidden');
+  btnStart.classList.add('hidden');
+  btnStop.classList.add('hidden');
+
+  if (inst.active) {
+    badge.className = 'badge info';
+    badge.innerHTML = '<span class="badge-dot"></span>正在安装';
+  } else if (!env.allReady) {
+    badge.className = 'badge warn';
+    badge.innerHTML = '<span class="badge-dot"></span>尚未安装';
+    btnInstall.classList.remove('hidden');
+  } else if (st.runState === 'running') {
+    badge.className = 'badge ok';
+    badge.innerHTML = '<span class="badge-dot"></span>运行中';
+    btnStop.classList.remove('hidden');
+  } else if (st.runState === 'starting') {
+    badge.className = 'badge info';
+    badge.innerHTML = '<span class="badge-dot"></span>正在开机...';
+    btnStop.classList.remove('hidden');
+  } else if (st.runState === 'stopping') {
+    badge.className = 'badge warn';
+    badge.innerHTML = '<span class="badge-dot"></span>正在保存并关机...';
+  } else {
+    badge.className = 'badge ok';
+    badge.innerHTML = '<span class="badge-dot"></span>准备就绪';
+    btnStart.classList.remove('hidden');
+  }
+
+  const resLabel = cfg.resolution === '720p' ? '720P' : '1080P';
+  const oriLabel = cfg.orientation === 'landscape' ? '横屏' : '竖屏';
+  const gpuMap = { host: '硬件加速', angle_indirect: '兼容模式', swiftshader_indirect: '软件渲染' };
+  const androidVer = cfg.apiLevel === 33 ? '13' : (cfg.apiLevel === 35 ? '15' : '14');
+  $('heroSummary').textContent =
+    `Android ${androidVer} (Google Play) · ${resLabel} ${oriLabel} · ${cfg.maxFps} FPS · ${cfg.cpuCores}核 / ${Math.round(cfg.ramMB/1024)}GB · ${gpuMap[cfg.gpuMode] || cfg.gpuMode}`;
+
+  // Install progress
+  if (inst.active || inst.error || (inst.percent === 100 && inst.stage === '安装完成')) {
+    $('installCard').classList.remove('hidden');
+    $('installStage').textContent = inst.stage || '安装中';
+    $('installPct').textContent = (inst.percent || 0) + '%';
+    $('installBar').style.width = (inst.percent || 0) + '%';
+    $('installDetail').textContent = inst.error ? ('错误：' + inst.error) : (inst.detail || '');
+    $('btnCancelInstall').classList.toggle('hidden', !inst.active);
+  } else {
+    $('installCard').classList.add('hidden');
+  }
+
+  // Virtualization InfoBar
+  const accelBar = $('accelBar');
+  if (env.accelMessage) {
+    accelBar.classList.remove('hidden');
+    accelBar.className = 'infobar ' + (env.accelStatus === 'ok' ? 'ok' : (env.accelStatus === 'warn' ? 'warn' : 'info'));
+    $('accelText').textContent = env.accelMessage;
+    $('btnQuickAEHD').classList.toggle('hidden', !(env.accelStatus === 'warn' && env.aehdInstalled));
+  }
+
+  // Last Error InfoBar
+  if (st.lastError) {
+    $('errorBar').classList.remove('hidden');
+    $('errorText').textContent = st.lastError;
+  } else {
+    $('errorBar').classList.add('hidden');
+  }
+
+  // Proxy sync
+  $('homeProxyToggle').checked = cfg.proxyEnabled;
+  $('proxyEnabled').checked = cfg.proxyEnabled;
+  if (document.activeElement !== $('proxyAddress')) {
+    $('proxyAddress').value = cfg.proxyAddress;
+  }
+  $('homeProxyDesc').textContent = cfg.proxyEnabled
+    ? `已开启 · 当前代理地址 ${cfg.proxyAddress}`
+    : '未开启 · 如需下载 Google 镜像或使用 Play 商店 / ChatGPT，请先开启代理';
+
+  // Settings controls sync
+  setSegActive('resolution', cfg.resolution);
+  setSegActive('orientation', cfg.orientation);
+  setSegActive('maxFps', String(cfg.maxFps));
+  setSegActive('performancePreset', cfg.performancePreset);
+  $('gpuMode').value = cfg.gpuMode;
+  $('storageGB').value = String(cfg.storageGB);
+  $('apiLevel').value = String(cfg.apiLevel);
+
+  $('btnColdBoot').disabled = !env.allReady || st.runState === 'running' || st.runState === 'starting';
+}
+
+function setSegActive(group, val) {
+  document.querySelectorAll(`.seg[data-group="${group}"] .seg-btn`).forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.val === val);
+  });
+}
+
+async function saveConfigPatch(patch, toastMsg = '设置已保存') {
+  if (!currentConfig) return;
+  const next = Object.assign({}, currentConfig, patch);
+  try {
+    await api('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next)
+    });
+    showToast(toastMsg);
+    await refreshState();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function refreshState() {
+  try {
+    const st = await api('/api/state');
+    renderState(st);
+  } catch (_) {}
+}
+
+async function refreshLogs() {
+  try {
+    const data = await api('/api/logs');
+    const box = $('logBox');
+    box.textContent = (data.lines || []).join('\n') || '暂无日志';
+    box.scrollTop = box.scrollHeight;
+  } catch (_) {}
+}
+
+// Segmented controls
+document.querySelectorAll('.seg').forEach(seg => {
+  const group = seg.dataset.group;
+  seg.querySelectorAll('.seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      let val = btn.dataset.val;
+      if (group === 'maxFps') val = parseInt(val, 10);
+      saveConfigPatch({ [group]: val });
+    });
+  });
+});
+
+$('gpuMode').addEventListener('change', e => saveConfigPatch({ gpuMode: e.target.value }));
+$('storageGB').addEventListener('change', e => saveConfigPatch({ storageGB: parseInt(e.target.value, 10) }));
+$('apiLevel').addEventListener('change', e => saveConfigPatch({ apiLevel: parseInt(e.target.value, 10) }, '系统版本已切换，如未安装该版本请回首页点一键安装'));
+
+// Proxy controls
+$('homeProxyToggle').addEventListener('change', e => saveConfigPatch({ proxyEnabled: e.target.checked }, e.target.checked ? '已开启代理' : '已关闭代理'));
+$('proxyEnabled').addEventListener('change', e => saveConfigPatch({ proxyEnabled: e.target.checked }, e.target.checked ? '已开启代理' : '已关闭代理'));
+$('btnSaveProxy').addEventListener('click', () => saveConfigPatch({ proxyAddress: $('proxyAddress').value.trim() }, '代理地址已保存'));
+
+document.querySelectorAll('.chip[data-proxy]').forEach(ch => {
+  ch.addEventListener('click', () => {
+    $('proxyAddress').value = ch.dataset.proxy;
+    saveConfigPatch({ proxyAddress: ch.dataset.proxy, proxyEnabled: true }, '已填入并开启代理 ' + ch.dataset.proxy);
+  });
+});
+
+$('btnTestProxy').addEventListener('click', async () => {
+  const addr = $('proxyAddress').value.trim();
+  const box = $('proxyResult');
+  box.classList.remove('hidden');
+  box.className = 'infobar info';
+  $('proxyResultText').textContent = '正在测试代理并尝试连接 Google...';
+  try {
+    const res = await api('/api/proxy/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address: addr })
+    });
+    box.className = 'infobar ' + (res.ok ? 'ok' : 'danger');
+    $('proxyResultText').textContent = res.message;
+  } catch (e) {
+    box.className = 'infobar danger';
+    $('proxyResultText').textContent = e.message;
+  }
+});
+
+// Main Actions
+$('btnInstall').addEventListener('click', async () => {
+  try {
+    await api('/api/install/start', { method: 'POST' });
+    showToast('已开始一键安装，请耐心等待下载完成');
+    refreshState();
+  } catch (e) { showToast(e.message); }
+});
+
+$('btnCancelInstall').addEventListener('click', async () => {
+  await api('/api/install/cancel', { method: 'POST' }).catch(() => {});
+  showToast('已取消安装');
+  refreshState();
+});
+
+$('btnStart').addEventListener('click', async () => {
+  try {
+    await api('/api/emulator/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ coldBoot: false, wipeData: false })
+    });
+    showToast('正在启动模拟器...');
+    refreshState();
+  } catch (e) { showToast(e.message); }
+});
+
+$('btnStop').addEventListener('click', async () => {
+  try {
+    await api('/api/emulator/stop', { method: 'POST' });
+    showToast('正在保存快照并关闭模拟器...');
+    refreshState();
+  } catch (e) { showToast(e.message); }
+});
+
+$('btnColdBoot').addEventListener('click', async () => {
+  try {
+    await api('/api/emulator/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ coldBoot: true, wipeData: false })
+    });
+    showToast('正在以冷启动修复模式开机...');
+    refreshState();
+  } catch (e) { showToast(e.message); }
+});
+
+async function runAEHD() {
+  showToast('请在弹出的系统窗口中点击「是」允许安装驱动');
+  try {
+    const res = await api('/api/emulator/aehd', { method: 'POST' });
+    showToast(res.message || '驱动安装完成');
+    refreshState();
+  } catch (e) { showToast(e.message); }
+}
+$('btnQuickAEHD').addEventListener('click', runAEHD);
+$('btnInstallAEHD').addEventListener('click', runAEHD);
+
+$('btnOpenFolder').addEventListener('click', async () => {
+  try {
+    await api('/api/folder/open', { method: 'POST' });
+  } catch (e) { showToast(e.message); }
+});
+
+$('btnWipeData').addEventListener('click', async () => {
+  if (!confirm('确定要恢复出厂设置吗？\n\n这会清空模拟器里已安装的所有游戏、App 和登录状态，但不会删除模拟器本身。')) return;
+  try {
+    await api('/api/emulator/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ coldBoot: true, wipeData: true })
+    });
+    showToast('正在清空数据并重新初始化手机...');
+    refreshState();
+  } catch (e) { showToast(e.message); }
+});
+
+$('btnCopyLogs').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('logBox').textContent);
+    showToast('日志已复制到剪贴板');
+  } catch (_) {
+    showToast('复制失败，请手动选中复制');
+  }
+});
+
+// APK Drag & Drop / File Picker
+const dropZone = $('apkDropZone');
+const apkInput = $('apkInput');
+
+dropZone.addEventListener('click', () => apkInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    uploadAPK(e.dataTransfer.files[0]);
+  }
+});
+apkInput.addEventListener('change', () => {
+  if (apkInput.files && apkInput.files.length > 0) {
+    uploadAPK(apkInput.files[0]);
+    apkInput.value = '';
+  }
+});
+
+async function uploadAPK(file) {
+  if (!file.name.toLowerCase().endsWith('.apk')) {
+    showToast('请选择 .apk 格式的安装包文件');
+    return;
+  }
+  $('apkHint').textContent = `正在安装 ${file.name}，请稍候...`;
+  const form = new FormData();
+  form.append('apk', file);
+  try {
+    const res = await api('/api/emulator/apk', { method: 'POST', body: form });
+    $('apkHint').textContent = res.message || '安装成功！';
+    showToast(res.message || 'APK 安装成功！');
+  } catch (e) {
+    $('apkHint').textContent = e.message;
+    showToast(e.message);
+  }
+}
+
+// Initial load & live polling
+refreshState();
+pollTimer = setInterval(() => {
+  refreshState();
+  if ($('page-tools').classList.contains('active')) refreshLogs();
+}, 1500);
+</script>
+</body>
+</html>
