@@ -60,7 +60,7 @@ public partial class MainWindow : Window
             (state, err) => Dispatcher.Invoke(() =>
             {
                 _runState = state;
-                UpdateToolbar();
+                UpdateHostWindow();
                 _lastError = err;
                 UpdateUiState();
             }));
@@ -407,31 +407,81 @@ public partial class MainWindow : Window
     }
 
     // ==================== Proxy ====================
-    private ToolbarWindow? _toolbar;
+    private EmulatorHostWindow? _hostWindow;
+    private bool _detachedForCurrentSession;
 
     private void Toolbar_Click(object sender, RoutedEventArgs e)
     {
         var cfg = _cfgMgr.Get();
         cfg.AutoToolbar = AutoToolbar.IsChecked == true;
         _cfgMgr.Save(cfg);
-        UpdateToolbar();
+        if (cfg.AutoToolbar)
+        {
+            _detachedForCurrentSession = false;
+            UpdateHostWindow();
+        }
+        else
+        {
+            _hostWindow?.DetachAndClose(notifyCallback: false);
+        }
     }
 
-    private void UpdateToolbar()
+    private void UpdateHostWindow()
     {
-        if (_runState == RunState.Running && _cfgMgr.Get().AutoToolbar)
+        switch (_runState)
         {
-            if (_toolbar != null) return;
-            _toolbar = new ToolbarWindow(_runner, ShowToast);
-            _toolbar.Closed += (_, _) => _toolbar = null;
-            _toolbar.Start();
+            case RunState.Stopped:
+                _detachedForCurrentSession = false;
+                _hostWindow?.NotifyStopped();
+                break;
+            case RunState.Stopping:
+                _hostWindow?.NotifyStopping();
+                break;
+            case RunState.Starting:
+            case RunState.Running:
+                if (_cfgMgr.Get().AutoToolbar && !_detachedForCurrentSession && _hostWindow is null)
+                {
+                    _hostWindow = new EmulatorHostWindow(
+                        _runner,
+                        _cfgMgr.Get(),
+                        BringMainWindowToFront,
+                        OnHostWindowDetached,
+                        ShowToast);
+                    _hostWindow.Closed += (_, _) => _hostWindow = null;
+                    _hostWindow.Show();
+                }
+                break;
         }
-        else _toolbar?.Close();
+    }
+
+    private void BringMainWindowToFront()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+    }
+
+    private void OnHostWindowDetached()
+    {
+        _detachedForCurrentSession = true;
+        ShowToast("已弹出为独立模拟器窗口（已恢复官方侧边栏）");
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        _toolbar?.Close();
+        if (_hostWindow is not null)
+        {
+            if (_runner.State == RunState.Stopping)
+            {
+                _hostWindow.NotifyStopped();
+            }
+            else
+            {
+                _hostWindow.DetachAndClose(notifyCallback: false);
+            }
+        }
         base.OnClosed(e);
     }
 
@@ -710,9 +760,13 @@ public partial class MainWindow : Window
 
         if (_runner.State is RunState.Running or RunState.Starting)
         {
+            var message = _hostWindow is not null
+                ? "模拟器仍在一体化窗口中运行。\n\n关闭启动器主窗口会先将模拟器弹出为独立窗口并恢复官方侧边栏，不会强制关机。\n如果只想隐藏启动器，建议改为最小化窗口。\n\n确定要退出启动器吗？"
+                : "模拟器仍在运行中。\n\n关闭启动器窗口不会强制关机，模拟器会继续在独立窗口中运行。确定要退出启动器吗？";
+
             var confirm = MessageBox.Show(
                 this,
-                "模拟器仍在运行中。\n\n关闭启动器窗口不会强制关机，模拟器会继续在独立窗口中运行。确定要退出启动器吗？",
+                message,
                 "确认退出启动器",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question,

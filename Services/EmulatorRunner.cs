@@ -235,6 +235,7 @@ public sealed class EmulatorRunner
     {
         Process? proc;
         string? serial;
+        bool alreadyStopping = false;
         lock (_lock)
         {
             proc = _process;
@@ -245,7 +246,25 @@ public sealed class EmulatorRunner
                 _targetSerial = null;
                 return;
             }
-            _state = RunState.Stopping;
+            if (_state == RunState.Stopping)
+            {
+                alreadyStopping = true;
+            }
+            else
+            {
+                _state = RunState.Stopping;
+            }
+        }
+
+        if (alreadyStopping)
+        {
+            var waitDeadline = DateTime.UtcNow.AddSeconds(12);
+            while (DateTime.UtcNow < waitDeadline)
+            {
+                if (State == RunState.Stopped) return;
+                await Task.Delay(250);
+            }
+            return;
         }
         _onStateChanged(RunState.Stopping, null);
 
@@ -578,15 +597,21 @@ public sealed class EmulatorRunner
         finally { _proxyLock.Release(); }
     }
 
-    internal nint FindWindow()
+    internal EmulatorWindowSet FindWindows(nint alreadyEmbeddedDisplay = 0)
     {
         Process? launcher;
-        lock (_lock) launcher = _process;
-        return launcher == null ? 0 : WindowTracker.Find(launcher);
+        string? serial;
+        lock (_lock)
+        {
+            launcher = _process;
+            serial = _targetSerial;
+        }
+        if (launcher == null) return EmulatorWindowSet.Empty;
+        var portHint = serial?.StartsWith("emulator-", StringComparison.Ordinal) == true
+            ? serial["emulator-".Length..]
+            : null;
+        return WindowTracker.FindWindows(launcher, alreadyEmbeddedDisplay, LauncherPaths.DefaultAvdName, portHint);
     }
-
-    internal bool Pin(nint window, bool enabled) =>
-        window != 0 && window == FindWindow() && WindowTracker.Pin(window, enabled);
 
     private string CurrentSerial() => TargetSerial ?? throw new InvalidOperationException("模拟器未运行");
 
