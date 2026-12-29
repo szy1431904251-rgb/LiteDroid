@@ -49,7 +49,7 @@ public sealed class WindowTrackerTests
     }
 
     [Fact]
-    public void ClassifyEmulatorWindows_KeepsAlreadyEmbeddedDisplayAndFindsNewToolWindow()
+    public void ClassifyEmulatorWindows_KeepsAlreadyKnownDisplayAndFindsNewToolWindow()
     {
         var candidates = new[]
         {
@@ -57,7 +57,7 @@ public sealed class WindowTrackerTests
             Candidate(303, "Extended Controls", "Qt653QWindowIcon", 760, 560),
         };
 
-        var result = WindowTracker.ClassifyEmulatorWindows(candidates, alreadyEmbeddedDisplay: 301);
+        var result = WindowTracker.ClassifyEmulatorWindows(candidates, alreadyKnownDisplay: 301);
 
         Assert.Equal((nint)301, result.DisplayWindow);
         Assert.Equal(new nint[] { 302 }, result.ToolWindows);
@@ -84,73 +84,66 @@ public sealed class WindowTrackerTests
     }
 
     [Fact]
-    public void ComputeEmbeddedStyle_StripsTopLevelFrameAndAddsChildFlags()
+    public void ComputeDockedLayout_WeldsFlushToRightWithExactFrameHeight()
     {
-        var original = WindowTracker.WsPopup | WindowTracker.WsCaption | WindowTracker.WsThickFrame |
-                       WindowTracker.WsSysMenu | WindowTracker.WsMinimizeBox | WindowTracker.WsMaximizeBox |
-                       WindowTracker.WsBorder | WindowTracker.WsDlgFrame | WindowTracker.WsMaximize;
+        var layout = WindowTracker.ComputeDockedLayout(
+            frame: new WindowRect(100, 80, 560, 900),
+            barWidthPx: 58,
+            workArea: new WindowRect(0, 0, 1920, 1040));
 
-        var embedded = WindowTracker.ComputeEmbeddedStyle(original);
-
-        Assert.Equal(0, embedded & WindowTracker.WsPopup);
-        Assert.Equal(0, embedded & WindowTracker.WsCaption);
-        Assert.Equal(0, embedded & WindowTracker.WsThickFrame);
-        Assert.Equal(0, embedded & WindowTracker.WsSysMenu);
-        Assert.Equal(0, embedded & WindowTracker.WsMinimizeBox);
-        Assert.Equal(0, embedded & WindowTracker.WsMaximizeBox);
-        Assert.Equal(0, embedded & WindowTracker.WsBorder);
-        Assert.Equal(0, embedded & WindowTracker.WsDlgFrame);
-        Assert.Equal(0, embedded & WindowTracker.WsMaximize);
-        Assert.NotEqual(0, embedded & WindowTracker.WsChild);
-        Assert.NotEqual(0, embedded & WindowTracker.WsVisible);
-        Assert.NotEqual(0, embedded & WindowTracker.WsClipSiblings);
-        Assert.NotEqual(0, embedded & WindowTracker.WsClipChildren);
+        Assert.Equal(DockSide.Right, layout.Side);
+        Assert.Equal(560, layout.X);
+        Assert.Equal(80, layout.Y);
+        Assert.Equal(58, layout.Width);
+        Assert.Equal(820, layout.Height);
     }
 
     [Fact]
-    public void ComputeEmbeddedExStyle_StripsTopLevelExtendedFlags()
+    public void ComputeDockedLayout_FlipsFlushToLeftNearRightEdge()
     {
-        var original = WindowTracker.WsExAppWindow | WindowTracker.WsExToolWindow | WindowTracker.WsExWindowEdge |
-                       WindowTracker.WsExClientEdge | WindowTracker.WsExTopmost | WindowTracker.WsExDlgModalFrame |
-                       WindowTracker.WsExStaticEdge;
+        var layout = WindowTracker.ComputeDockedLayout(
+            frame: new WindowRect(1420, 100, 1900, 920),
+            barWidthPx: 58,
+            workArea: new WindowRect(0, 0, 1920, 1040));
 
-        var embedded = WindowTracker.ComputeEmbeddedExStyle(original);
-
-        Assert.Equal(0, embedded & WindowTracker.WsExAppWindow);
-        Assert.Equal(0, embedded & WindowTracker.WsExToolWindow);
-        Assert.Equal(0, embedded & WindowTracker.WsExWindowEdge);
-        Assert.Equal(0, embedded & WindowTracker.WsExClientEdge);
-        Assert.Equal(0, embedded & WindowTracker.WsExTopmost);
-        Assert.Equal(0, embedded & WindowTracker.WsExDlgModalFrame);
-        Assert.Equal(0, embedded & WindowTracker.WsExStaticEdge);
+        Assert.Equal(DockSide.Left, layout.Side);
+        Assert.Equal(1362, layout.X);
+        Assert.Equal(100, layout.Y);
+        Assert.Equal(58, layout.Width);
+        Assert.Equal(820, layout.Height);
     }
 
     [Fact]
-    public void ComputeInitialHostSize_PortraitFitsInside125PercentLaptopWorkArea()
+    public void ComputeDockedLayout_UsesOverlayRightOffsetBelowTitlebarWhenMaximized()
     {
-        var (w, h) = WindowTracker.ComputeInitialHostSize(1080, 1920, 1536, 825);
+        var layout = WindowTracker.ComputeDockedLayout(
+            frame: new WindowRect(0, 0, 1920, 1040),
+            barWidthPx: 58,
+            workArea: new WindowRect(0, 0, 1920, 1040),
+            overlayTopOffsetPx: 48);
 
-        Assert.InRange(w, 340, 1536);
-        Assert.InRange(h, 460, 825);
-        Assert.True(h > w);
+        Assert.Equal(DockSide.OverlayRight, layout.Side);
+        Assert.Equal(1862, layout.X);
+        Assert.Equal(48, layout.Y);
+        Assert.Equal(58, layout.Width);
+        Assert.Equal(992, layout.Height);
     }
 
     [Fact]
-    public void ComputeInitialHostSize_LandscapeFitsInside125PercentLaptopWorkArea()
+    public void ComputeDockedLayout_ClampsVerticallyWhenPartiallyOffScreen()
     {
-        var (w, h) = WindowTracker.ComputeInitialHostSize(1920, 1080, 1536, 825);
+        var topLayout = WindowTracker.ComputeDockedLayout(
+            frame: new WindowRect(200, -40, 660, 760),
+            barWidthPx: 46,
+            workArea: new WindowRect(0, 0, 1920, 1040));
+        Assert.Equal(0, topLayout.Y);
+        Assert.Equal(760, topLayout.Height);
 
-        Assert.InRange(w, 460, 1536);
-        Assert.InRange(h, 340, 825);
-        Assert.True(w > h);
-    }
-
-    [Fact]
-    public void ComputeInitialHostSize_ClampsToSmallMonitor()
-    {
-        var (w, h) = WindowTracker.ComputeInitialHostSize(1080, 1920, 800, 600);
-
-        Assert.InRange(w, 1, 800);
-        Assert.InRange(h, 1, 600);
+        var bottomLayout = WindowTracker.ComputeDockedLayout(
+            frame: new WindowRect(200, 980, 660, 1780),
+            barWidthPx: 46,
+            workArea: new WindowRect(0, 0, 1920, 1040));
+        Assert.Equal(880, bottomLayout.Y);
+        Assert.Equal(160, bottomLayout.Height);
     }
 }

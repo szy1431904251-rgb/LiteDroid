@@ -334,7 +334,7 @@
                                     <RadioButton x:Name="HomeManual" GroupName="HomeMode" Style="{StaticResource SegButtonStyle}" Tag="manual" Content="手动代理" Click="Mode_Click" />
                                 </WrapPanel>
                                 <TextBlock x:Name="HomeProxyDesc" Foreground="{DynamicResource AppTextSecondaryBrush}" />
-                                <CheckBox x:Name="AutoToolbar" Content="使用一体化模拟器窗口（隐藏官方自带侧边栏并融合快捷栏）" Margin="0,10,0,0" Click="Toolbar_Click" />
+                                <CheckBox x:Name="AutoToolbar" Content="启用一体化融合侧边栏（自动隐藏官方侧边栏并贴合窗口边框）" Margin="0,10,0,0" Click="Toolbar_Click" />
                             </StackPanel>
                         </Border>
 

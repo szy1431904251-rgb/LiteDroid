@@ -392,7 +392,7 @@ public sealed class OneClickInstaller
         }
 
         var client = new HttpClient(handler) { Timeout = timeout };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("LiteDroid/2.4.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LiteDroid/2.4.1");
         return client;
     }
 

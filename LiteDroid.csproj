@@ -10,7 +10,7 @@
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <AssemblyName>LiteDroid</AssemblyName>
     <RootNamespace>LiteDroid</RootNamespace>
-    <Version>2.4.0</Version>
+    <Version>2.4.1</Version>
     <Authors>LiteDroid Contributors</Authors>
     <Description>LiteDroid - 原生 Windows 11 轻量便携安卓虚拟设备启动器</Description>
     <ApplicationIcon>Assets\LiteDroid.ico</ApplicationIcon>

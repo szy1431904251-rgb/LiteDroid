@@ -613,6 +613,9 @@ public sealed class EmulatorRunner
         return WindowTracker.FindWindows(launcher, alreadyEmbeddedDisplay, LauncherPaths.DefaultAvdName, portHint);
     }
 
+    internal bool Pin(nint window, bool enabled) =>
+        WindowTracker.IsValidWindow(window) && WindowTracker.Pin(window, enabled);
+
     private string CurrentSerial() => TargetSerial ?? throw new InvalidOperationException("模拟器未运行");
 
     private async Task<string> CommandAsync(string serial, params string[] args)

@@ -4,13 +4,20 @@ using System.Text;
 
 namespace LiteDroid.Services;
 
+internal enum DockSide
+{
+    Right,
+    Left,
+    OverlayRight,
+}
+
 internal readonly record struct WindowRect(int Left, int Top, int Right, int Bottom)
 {
     public int Width => Right - Left;
     public int Height => Bottom - Top;
 }
 
-internal readonly record struct SavedWindowState(long Style, long ExStyle, WindowRect Rect);
+internal readonly record struct DockLayout(int X, int Y, int Width, int Height, DockSide Side);
 
 internal sealed record WindowCandidate(
     nint Handle,
@@ -32,44 +39,51 @@ internal sealed record EmulatorWindowSet(nint DisplayWindow, IReadOnlyList<nint>
 
 internal static class WindowTracker
 {
-    internal const int GwlStyle = -16;
     internal const int GwlExStyle = -20;
     private const uint GwOwner = 4;
+    private const uint GwHwndPrev = 3;
+    private const uint MonitorDefaultToNearest = 2;
+    private const uint DwmwaExtendedFrameBounds = 9;
 
     private const int SwHide = 0;
     private const int SwShowNoActivate = 4;
-    private const int SwRestore = 9;
 
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpFrameChanged = 0x0020;
-    private const uint SwpShowWindow = 0x0040;
-    private const uint SwpAsyncWindowPos = 0x4000;
 
-    internal const long WsPopup = 0x80000000L;
-    internal const long WsChild = 0x40000000L;
-    internal const long WsMinimize = 0x20000000L;
-    internal const long WsVisible = 0x10000000L;
-    internal const long WsClipSiblings = 0x04000000L;
-    internal const long WsClipChildren = 0x02000000L;
-    internal const long WsMaximize = 0x01000000L;
-    internal const long WsCaption = 0x00C00000L;
-    internal const long WsBorder = 0x00800000L;
-    internal const long WsDlgFrame = 0x00400000L;
-    internal const long WsSysMenu = 0x00080000L;
-    internal const long WsThickFrame = 0x00040000L;
-    internal const long WsMinimizeBox = 0x00020000L;
-    internal const long WsMaximizeBox = 0x00010000L;
+    private const nint HwndTop = 0;
+    private const nint HwndTopmost = -1;
+    private const nint HwndNoTopmost = -2;
 
-    internal const long WsExDlgModalFrame = 0x00000001L;
-    internal const long WsExTopmost = 0x00000008L;
     internal const long WsExToolWindow = 0x00000080L;
-    internal const long WsExWindowEdge = 0x00000100L;
-    internal const long WsExClientEdge = 0x00000200L;
-    internal const long WsExStaticEdge = 0x00020000L;
     internal const long WsExAppWindow = 0x00040000L;
+    internal const long WsExNoActivate = 0x08000000L;
+
+    internal const uint EventSystemForeground = 0x0003;
+    internal const uint EventSystemMoveSizeEnd = 0x000B;
+    internal const uint EventSystemMinimizeStart = 0x0016;
+    internal const uint EventSystemMinimizeEnd = 0x0017;
+    internal const uint EventObjectDestroy = 0x8001;
+    internal const uint EventObjectShow = 0x8002;
+    internal const uint EventObjectHide = 0x8003;
+    internal const uint EventObjectLocationChange = 0x800B;
+
+    private const uint WinEventOutOfContext = 0x0000;
+    private const uint WinEventSkipOwnProcess = 0x0002;
+    internal const int ObjIdWindow = 0;
+    internal const int ChildIdSelf = 0;
+
+    internal delegate void WinEventDelegate(
+        nint hWinEventHook,
+        uint eventType,
+        nint hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
 
     private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
 
@@ -80,6 +94,15 @@ internal static class WindowTracker
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public Rect Monitor;
+        public Rect Work;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct ProcessInfo
     {
         public nint Status, Peb, Affinity, Priority, Pid, Parent;
@@ -87,6 +110,9 @@ internal static class WindowTracker
 
     [DllImport("ntdll.dll")]
     private static extern int NtQueryInformationProcess(nint handle, int type, out ProcessInfo info, int size, out int length);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint hwnd, uint dwAttribute, out Rect pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc callback, nint lParam);
@@ -110,22 +136,38 @@ internal static class WindowTracker
     private static extern bool GetWindowRect(nint window, out Rect rect);
 
     [DllImport("user32.dll")]
-    private static extern bool GetClientRect(nint window, out Rect rect);
-
-    [DllImport("user32.dll")]
     private static extern bool IsIconic(nint window);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint window);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern nint SetParent(nint child, nint newParent);
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindowAsync(nint window, int cmdShow);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint window, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern nint SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        nint hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(nint hWinEventHook);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetWindowLongPtr64Native(nint hwnd, int index);
@@ -145,28 +187,13 @@ internal static class WindowTracker
     private static nint SetWindowLongPtr64(nint hwnd, int index, nint value) =>
         nint.Size == 8 ? SetWindowLongPtr64Native(hwnd, index, value) : SetWindowLong32Native(hwnd, index, unchecked((int)value));
 
-    internal static long ComputeEmbeddedStyle(long originalStyle)
-    {
-        const long removeMask = WsPopup | WsCaption | WsBorder | WsDlgFrame | WsSysMenu |
-                                WsThickFrame | WsMinimizeBox | WsMaximizeBox | WsMinimize | WsMaximize;
-        const long addMask = WsChild | WsVisible | WsClipSiblings | WsClipChildren;
-        return ((originalStyle & 0xFFFFFFFFL) & ~removeMask) | addMask;
-    }
-
-    internal static long ComputeEmbeddedExStyle(long originalExStyle)
-    {
-        const long removeMask = WsExDlgModalFrame | WsExTopmost | WsExToolWindow |
-                                WsExWindowEdge | WsExClientEdge | WsExStaticEdge | WsExAppWindow;
-        return (originalExStyle & 0xFFFFFFFFL) & ~removeMask;
-    }
-
     internal static EmulatorWindowSet ClassifyEmulatorWindows(
         IReadOnlyList<WindowCandidate> candidates,
-        nint alreadyEmbeddedDisplay = 0,
+        nint alreadyKnownDisplay = 0,
         string? avdNameHint = null,
         string? portHint = null)
     {
-        var display = alreadyEmbeddedDisplay;
+        var display = alreadyKnownDisplay;
 
         if (display == 0)
         {
@@ -241,57 +268,41 @@ internal static class WindowTracker
         return new EmulatorWindowSet(display, toolWindows);
     }
 
-    internal static (double WidthDip, double HeightDip) ComputeInitialHostSize(
-        int lcdWidth,
-        int lcdHeight,
-        double workWidthDip,
-        double workHeightDip,
-        double toolbarWidthDip = 48,
-        double footerHeightDip = 28,
-        double chromeWidthDip = 16,
-        double chromeHeightDip = 40)
+    internal static DockLayout ComputeDockedLayout(
+        WindowRect frame,
+        int barWidthPx,
+        WindowRect workArea,
+        int overlayTopOffsetPx = 40)
     {
-        if (lcdWidth <= 0) lcdWidth = 1080;
-        if (lcdHeight <= 0) lcdHeight = 1920;
-        if (workWidthDip <= 0) workWidthDip = 1280;
-        if (workHeightDip <= 0) workHeightDip = 720;
+        var barW = Math.Max(16, barWidthPx);
+        var minBand = Math.Min(160, Math.Max(1, workArea.Height));
+        var rawTop = Math.Clamp(frame.Top, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - minBand));
+        var rawBottom = Math.Clamp(frame.Bottom, Math.Min(workArea.Bottom, rawTop + minBand), workArea.Bottom);
+        var height = Math.Max(1, rawBottom - rawTop);
 
-        var maxVpW = Math.Max(260, workWidthDip * 0.85 - toolbarWidthDip - chromeWidthDip);
-        var maxVpH = Math.Max(360, workHeightDip * 0.86 - footerHeightDip - chromeHeightDip);
-        var aspect = (double)lcdWidth / lcdHeight;
-
-        double vpW;
-        double vpH;
-        if (lcdHeight >= lcdWidth)
+        if (frame.Right + barW <= workArea.Right)
         {
-            vpH = Math.Min(maxVpH, 760);
-            vpW = vpH * aspect;
-            if (vpW > maxVpW)
-            {
-                vpW = maxVpW;
-                vpH = vpW / aspect;
-            }
-        }
-        else
-        {
-            vpW = Math.Min(maxVpW, 960);
-            vpH = vpW / aspect;
-            if (vpH > maxVpH)
-            {
-                vpH = maxVpH;
-                vpW = vpH * aspect;
-            }
+            return new DockLayout(frame.Right, rawTop, barW, height, DockSide.Right);
         }
 
-        var totalWidth = Math.Min(workWidthDip, Math.Round(vpW + toolbarWidthDip + chromeWidthDip));
-        var totalHeight = Math.Min(workHeightDip, Math.Round(vpH + footerHeightDip + chromeHeightDip));
-        return (totalWidth, totalHeight);
+        if (frame.Left - barW >= workArea.Left)
+        {
+            return new DockLayout(frame.Left - barW, rawTop, barW, height, DockSide.Left);
+        }
+
+        var overlayMinBand = Math.Min(120, Math.Max(1, workArea.Height));
+        var top = Math.Min(
+            Math.Max(workArea.Top, frame.Top + Math.Max(0, overlayTopOffsetPx)),
+            Math.Max(workArea.Top, workArea.Bottom - overlayMinBand));
+        var ovHeight = Math.Max(1, Math.Min(frame.Bottom, workArea.Bottom) - top);
+        var x = Math.Max(workArea.Left, workArea.Right - barW);
+        return new DockLayout(x, top, barW, ovHeight, DockSide.OverlayRight);
     }
 
     // emulator.exe can own the Qt windows itself or launch a QEMU child process.
     internal static EmulatorWindowSet FindWindows(
         Process launcher,
-        nint alreadyEmbeddedDisplay = 0,
+        nint alreadyKnownDisplay = 0,
         string? avdNameHint = null,
         string? portHint = null)
     {
@@ -348,13 +359,13 @@ internal static class WindowTracker
                     Height: rect.Bottom - rect.Top,
                     IsVisible: IsWindowVisible(hwnd),
                     IsMinimized: IsIconic(hwnd),
-                    Style: GetWindowLongPtr64(hwnd, GwlStyle),
+                    Style: 0,
                     ExStyle: GetWindowLongPtr64(hwnd, GwlExStyle),
                     OwnerHandle: GetWindow(hwnd, GwOwner)));
                 return true;
             }, 0);
 
-            return ClassifyEmulatorWindows(candidates, alreadyEmbeddedDisplay, avdNameHint, portHint);
+            return ClassifyEmulatorWindows(candidates, alreadyKnownDisplay, avdNameHint, portHint);
         }
         catch
         {
@@ -364,102 +375,153 @@ internal static class WindowTracker
 
     internal static bool IsValidWindow(nint hwnd) => hwnd != 0 && IsWindow(hwnd);
 
-    internal static bool TryGetClientSize(nint hwnd, out int width, out int height)
+    internal static uint GetWindowProcessId(nint hwnd)
     {
-        width = 0;
-        height = 0;
-        if (!IsValidWindow(hwnd) || !GetClientRect(hwnd, out var rect)) return false;
-        width = rect.Right - rect.Left;
-        height = rect.Bottom - rect.Top;
-        return width > 0 && height > 0;
+        if (hwnd == 0) return 0;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        return pid;
     }
 
-    internal static bool TryGetWindowRect(nint hwnd, out WindowRect rect)
+    internal static bool TryGetVisibleFrameBounds(nint hwnd, out WindowRect rect)
     {
         rect = default;
-        if (!IsValidWindow(hwnd) || !GetWindowRect(hwnd, out var raw)) return false;
+        if (!IsValidWindow(hwnd)) return false;
+
+        try
+        {
+            if (DwmGetWindowAttribute(hwnd, DwmwaExtendedFrameBounds, out var dwmRect, Marshal.SizeOf<Rect>()) == 0
+                && dwmRect.Right > dwmRect.Left
+                && dwmRect.Bottom > dwmRect.Top)
+            {
+                rect = new WindowRect(dwmRect.Left, dwmRect.Top, dwmRect.Right, dwmRect.Bottom);
+                return true;
+            }
+        }
+        catch
+        {
+            // Fall back to GetWindowRect if DWM query is unavailable.
+        }
+
+        if (!GetWindowRect(hwnd, out var raw)) return false;
         rect = new WindowRect(raw.Left, raw.Top, raw.Right, raw.Bottom);
         return true;
     }
 
-    internal static bool EmbedWindow(nint childHwnd, nint containerHwnd, int width, int height, out SavedWindowState saved)
+    internal static double GetScaleFactor(nint hwnd)
     {
-        saved = default;
-        if (!IsValidWindow(childHwnd) || !IsValidWindow(containerHwnd)) return false;
-
-        var origStyle = GetWindowLongPtr64(childHwnd, GwlStyle);
-        var origExStyle = GetWindowLongPtr64(childHwnd, GwlExStyle);
-        GetWindowRect(childHwnd, out var rawRect);
-        saved = new SavedWindowState(origStyle, origExStyle, new WindowRect(rawRect.Left, rawRect.Top, rawRect.Right, rawRect.Bottom));
-
-        if (IsIconic(childHwnd))
+        if (hwnd == 0) return 1.0;
+        try
         {
-            ShowWindowAsync(childHwnd, SwRestore);
+            var dpi = GetDpiForWindow(hwnd);
+            return dpi > 0 ? dpi / 96.0 : 1.0;
         }
-
-        // Convert to WS_CHILD and strip top-level frame styles before SetParent (per MSDN).
-        SetWindowLongPtr64(childHwnd, GwlStyle, unchecked((nint)ComputeEmbeddedStyle(origStyle)));
-        SetWindowLongPtr64(childHwnd, GwlExStyle, unchecked((nint)ComputeEmbeddedExStyle(origExStyle)));
-
-        Marshal.SetLastPInvokeError(0);
-        var prevParent = SetParent(childHwnd, containerHwnd);
-        if (prevParent == 0 && Marshal.GetLastWin32Error() != 0)
+        catch
         {
-            SetWindowLongPtr64(childHwnd, GwlStyle, unchecked((nint)(origStyle & 0xFFFFFFFFL)));
-            SetWindowLongPtr64(childHwnd, GwlExStyle, unchecked((nint)(origExStyle & 0xFFFFFFFFL)));
+            return 1.0;
+        }
+    }
+
+    internal static void ApplyDockWindowStyles(nint dockHwnd)
+    {
+        if (!IsValidWindow(dockHwnd)) return;
+        var orig = GetWindowLongPtr64(dockHwnd, GwlExStyle);
+        var updated = ((orig & 0xFFFFFFFFL) & ~WsExAppWindow) | WsExToolWindow | WsExNoActivate;
+        SetWindowLongPtr64(dockHwnd, GwlExStyle, unchecked((nint)updated));
+        SetWindowPos(dockHwnd, 0, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+    }
+
+    internal static nint HookProcessEvents(uint processId, WinEventDelegate callback)
+    {
+        if (processId == 0) return 0;
+        return SetWinEventHook(
+            EventSystemMoveSizeEnd,
+            EventObjectLocationChange,
+            0,
+            callback,
+            processId,
+            0,
+            WinEventOutOfContext | WinEventSkipOwnProcess);
+    }
+
+    internal static nint HookForegroundEvents(WinEventDelegate callback) =>
+        SetWinEventHook(
+            EventSystemForeground,
+            EventSystemForeground,
+            0,
+            callback,
+            0,
+            0,
+            WinEventOutOfContext | WinEventSkipOwnProcess);
+
+    internal static void UnhookEvents(nint hook)
+    {
+        if (hook != 0)
+        {
+            UnhookWinEvent(hook);
+        }
+    }
+
+    internal static bool Pin(nint window, bool enabled) =>
+        SetWindowPos(window, enabled ? HwndTopmost : HwndNoTopmost, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate);
+
+    internal static bool TryComputeDockSync(nint targetHwnd, nint dockHwnd, double barWidthDip, out DockLayout layout)
+    {
+        layout = default;
+        if (!IsValidWindow(targetHwnd) || !IsWindowVisible(targetHwnd) || IsIconic(targetHwnd))
             return false;
+        if (!TryGetVisibleFrameBounds(targetHwnd, out var frame) || frame.Width < 100 || frame.Height < 100)
+            return false;
+
+        var scale = GetScaleFactor(targetHwnd);
+        var barWidthPx = (int)Math.Round(barWidthDip * scale);
+        var overlayOffsetPx = (int)Math.Round(38 * scale);
+
+        WindowRect workArea;
+        var monitor = MonitorFromWindow(targetHwnd, MonitorDefaultToNearest);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor != 0 && GetMonitorInfoW(monitor, ref info))
+        {
+            workArea = new WindowRect(info.Work.Left, info.Work.Top, info.Work.Right, info.Work.Bottom);
+        }
+        else
+        {
+            workArea = new WindowRect(frame.Left - barWidthPx, frame.Top, frame.Right + barWidthPx, frame.Bottom);
         }
 
-        SetWindowPos(
-            childHwnd,
-            0,
-            0,
-            0,
-            Math.Max(1, width),
-            Math.Max(1, height),
-            SwpFrameChanged | SwpNoZOrder | SwpNoActivate | SwpShowWindow | SwpAsyncWindowPos);
+        layout = ComputeDockedLayout(frame, barWidthPx, workArea, overlayOffsetPx);
         return true;
     }
 
-    internal static void ResizeEmbedded(nint childHwnd, int width, int height)
+    internal static bool ApplyDockPlacement(nint targetHwnd, nint dockHwnd, DockLayout layout, bool pinned, bool forceTopOfTarget)
     {
-        if (!IsValidWindow(childHwnd) || width <= 0 || height <= 0) return;
-        SetWindowPos(
-            childHwnd,
-            0,
-            0,
-            0,
-            width,
-            height,
-            SwpNoZOrder | SwpNoActivate | SwpAsyncWindowPos);
-    }
+        if (!IsValidWindow(dockHwnd)) return false;
 
-    internal static void DetachWindow(nint childHwnd, SavedWindowState saved, WindowRect? targetScreenRect = null)
-    {
-        if (!IsValidWindow(childHwnd)) return;
+        var flags = SwpNoActivate;
+        nint insertAfter;
 
-        SetParent(childHwnd, 0);
-        SetWindowLongPtr64(childHwnd, GwlStyle, unchecked((nint)(saved.Style & 0xFFFFFFFFL)));
-        SetWindowLongPtr64(childHwnd, GwlExStyle, unchecked((nint)(saved.ExStyle & 0xFFFFFFFFL)));
+        if (pinned)
+        {
+            insertAfter = HwndTopmost;
+        }
+        else
+        {
+            var prev = IsValidWindow(targetHwnd) ? GetWindow(targetHwnd, GwHwndPrev) : HwndTop;
+            if (prev == dockHwnd)
+            {
+                flags |= SwpNoZOrder;
+                insertAfter = HwndTop;
+            }
+            else if (!forceTopOfTarget && prev == HwndTop)
+            {
+                insertAfter = HwndTop;
+            }
+            else
+            {
+                insertAfter = prev;
+            }
+        }
 
-        var rect = targetScreenRect is { Width: >= 200, Height: >= 200 } target
-            ? target
-            : saved.Rect;
-        SetWindowPos(
-            childHwnd,
-            0,
-            rect.Left,
-            rect.Top,
-            Math.Max(320, rect.Width),
-            Math.Max(320, rect.Height),
-            SwpFrameChanged | SwpNoZOrder | SwpShowWindow | SwpAsyncWindowPos);
-    }
-
-    internal static void HideAndDetachForShutdown(nint childHwnd)
-    {
-        if (!IsValidWindow(childHwnd)) return;
-        ShowWindowAsync(childHwnd, SwHide);
-        SetParent(childHwnd, 0);
+        return SetWindowPos(dockHwnd, insertAfter, layout.X, layout.Y, layout.Width, layout.Height, flags);
     }
 
     internal static void SetToolWindowVisible(nint hwnd, bool visible)
