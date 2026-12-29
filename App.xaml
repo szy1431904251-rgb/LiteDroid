@@ -1,0 +1,31 @@
+<Application x:Class="PlayEmulatorLauncher.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ThemeMode="System"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <!-- Adaptive surface brushes populated at startup to match Windows Light/Dark theme -->
+            <SolidColorBrush x:Key="AppMicaBrush" Color="#F3F3F3" />
+            <SolidColorBrush x:Key="AppNavBrush" Color="#EEEEEE" />
+            <SolidColorBrush x:Key="AppCardBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="AppCardBorderBrush" Color="#12000000" />
+            <SolidColorBrush x:Key="AppSubtleBrush" Color="#0C000000" />
+            <SolidColorBrush x:Key="AppTextPrimaryBrush" Color="#1A1A1A" />
+            <SolidColorBrush x:Key="AppTextSecondaryBrush" Color="#5D5D5D" />
+            <SolidColorBrush x:Key="AppTextTertiaryBrush" Color="#767676" />
+            <SolidColorBrush x:Key="AppAccentBrush" Color="#0067C0" />
+            <SolidColorBrush x:Key="AppAccentTextBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="AppSuccessBgBrush" Color="#DFF6DD" />
+            <SolidColorBrush x:Key="AppSuccessFgBrush" Color="#0F7B0F" />
+            <SolidColorBrush x:Key="AppWarnBgBrush" Color="#FFF4CE" />
+            <SolidColorBrush x:Key="AppWarnFgBrush" Color="#9D5D00" />
+            <SolidColorBrush x:Key="AppDangerBgBrush" Color="#FDE7E9" />
+            <SolidColorBrush x:Key="AppDangerFgBrush" Color="#C42B1C" />
+            <SolidColorBrush x:Key="AppInfoBgBrush" Color="#E5F1FB" />
+            <SolidColorBrush x:Key="AppInfoFgBrush" Color="#005A9E" />
+            <SolidColorBrush x:Key="AppLogBgBrush" Color="#FAFAFA" />
+            <SolidColorBrush x:Key="AppDropBgBrush" Color="#FBFBFB" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

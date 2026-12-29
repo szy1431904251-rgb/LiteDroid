@@ -2,6 +2,8 @@ name: Build Windows Launcher EXE
 
 on:
   workflow_dispatch:
+  push:
+    tags: [ 'v*' ]
 
 permissions:
   contents: write
@@ -13,26 +15,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
         with:
-          go-version: '1.24'
+          dotnet-version: '10.0.x'
 
-      - name: Run unit tests
-        run: go test ./...
-
-      - name: Build single-file Windows EXE
+      - name: Publish single-file native WPF EXE
         shell: pwsh
         run: |
-          $env:GOOS = "windows"
-          $env:GOARCH = "amd64"
-          $env:CGO_ENABLED = "0"
-          go build -trimpath -ldflags="-H windowsgui -s -w" -o "PlayEmulatorLauncher.exe" .
+          dotnet publish PlayEmulatorLauncher.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -o dist
+          Copy-Item "dist\PlayEmulatorLauncher.exe" "PlayEmulatorLauncher.exe" -Force
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PlayEmulatorLauncher-windows-amd64
+          name: PlayEmulatorLauncher-windows-x64
           path: PlayEmulatorLauncher.exe
 
       - name: Publish GitHub Release (on tag push)
